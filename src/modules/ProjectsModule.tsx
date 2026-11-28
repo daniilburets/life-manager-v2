@@ -271,7 +271,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
                   <div><span className="badge font-mono">{p.status}</span>{actions(p)}</div>
                 </div>
                 {renderProgress(p.id)}
-                {p.virtual_reward_title && <p className="text-xs">Награда: {p.virtual_reward_title}</p>}
+                <div className="flex items-center gap-2"><button type="button" className="w-16 h-16 shrink-0 border border-border bg-surface-muted overflow-hidden flex items-center justify-center" title="Назначить виртуальную награду" onClick={()=>setReward({project:p,title:p.virtual_reward_title||'',url:p.virtual_reward_image_url||''})}>{p.virtual_reward_image_url?<img src={p.virtual_reward_image_url} alt={p.virtual_reward_title||"Награда"} className="w-full h-full object-cover"/>:<Gift size={20}/>}</button><div><p className="text-ink-muted">Виртуальная награда</p><p>{p.virtual_reward_title||"Не назначена"}</p></div></div>
                 {decaying && (
                   <p className="text-red-700 flex items-center gap-1 font-medium">
                     <Flame className="w-3.5 h-3.5" /> Остывание: {daysIdle} дн. без активности
@@ -322,12 +322,12 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <input type="number" className="input" placeholder="Бюджет часов" value={form.planned_budget_hours} onChange={(e) => setForm({ ...form, planned_budget_hours: e.target.value })} />
-                  <input type="number" className="input" placeholder="Бюджет ₽" value={form.planned_budget_money} onChange={(e) => setForm({ ...form, planned_budget_money: e.target.value })} />
+                  <label className="block text-xs">Бюджет времени (часы)<input type="number" step="0.01" min="0" className="input" placeholder="Бюджет часов" value={form.planned_budget_hours} onChange={(e) => setForm({ ...form, planned_budget_hours: e.target.value })} /></label>
+                  <label className="block text-xs">Денежный бюджет (₽)<input type="number" step="0.01" min="0" className="input" placeholder="Бюджет ₽" value={form.planned_budget_money} onChange={(e) => setForm({ ...form, planned_budget_money: e.target.value })} /></label>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <input type="number" className="input" placeholder="Награда XP" value={form.reward_xp} onChange={(e) => setForm({ ...form, reward_xp: e.target.value })} />
-                  <input type="number" className="input" placeholder="Награда Сапфиры" value={form.reward_sapphires} onChange={(e) => setForm({ ...form, reward_sapphires: e.target.value })} />
+                  <label className="block text-xs">Награда XP<input type="number" step="0.01" min="0" className="input" placeholder="Награда XP" value={form.reward_xp} onChange={(e) => setForm({ ...form, reward_xp: e.target.value })} /></label>
+                  <label className="block text-xs">Награда сапфиров<input type="number" step="0.01" min="0" className="input" placeholder="Награда Сапфиры" value={form.reward_sapphires} onChange={(e) => setForm({ ...form, reward_sapphires: e.target.value })} /></label>
                 </div>
               </>
             )}
@@ -336,6 +336,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
               <input aria-label="Палитра цвета" type="color" value={/^#[0-9a-fA-F]{6}$/.test(form.color_hex) ? form.color_hex : '#222222'} onChange={(e) => setForm({ ...form, color_hex: e.target.value })} />
               <input aria-label="HEX" className="input font-mono w-28" pattern="#[0-9a-fA-F]{6}" value={form.color_hex} onChange={(e) => setForm({ ...form, color_hex: e.target.value })} />
             </div>
+            {isProject&&editing&&<div className="flex items-center gap-2"><div className="w-16 h-16 border border-border bg-surface-muted flex items-center justify-center overflow-hidden">{editing.virtual_reward_image_url?<img src={editing.virtual_reward_image_url} className="w-full h-full object-cover" alt={editing.virtual_reward_title||"Награда"}/>:<Gift size={20}/>}</div><div><p className="text-ink-muted">Виртуальная награда</p><p>{editing.virtual_reward_title||"Не назначена"}</p></div></div>}
             <div className="flex justify-end gap-2">
               <button type="button" disabled={saving} className="btn-secondary" onClick={() => { setModalOpen(false); setTaskDraft(null); }}>Отмена</button>
               <button type="submit" disabled={saving || !!taskDraft} className="btn-primary">Сохранить</button>
