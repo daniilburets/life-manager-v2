@@ -59,10 +59,11 @@ export const Layout: React.FC<LayoutProps> = ({
     return () => clearInterval(id);
   }, [activeTimer]);
 
-  const totalRub = accounts.reduce((acc, a) => acc + Number(a.balance) * Number(a.fx_rate_to_rub || 1), 0);
+  const totalRub = accounts.filter(a=>a.name.trim().toLocaleLowerCase('ru-RU')!=='кредитка (сбер)').reduce((acc, a) => acc + Number(a.balance) * Number(a.fx_rate_to_rub || 1), 0);
   const metricVal = (code: string) => {
     if (code === 'money') return Math.round(totalRub).toLocaleString('ru-RU') + ' ₽';
     const m = metrics.find((x) => x.code === code);
+    if (code === 'xp' || code === 'sapphires') return Number(m?.current_value ?? 0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
     if (!m) return '0';
     return m.max_value ? `${Math.round(m.current_value)}/${m.max_value}` : String(Math.round(m.current_value));
   };
