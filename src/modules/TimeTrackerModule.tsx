@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Play, Square, RotateCcw, Plus, Edit2 } from 'lucide-react';
 import { Layout } from '../components/Layout';
-import { db, upsertLocal } from '../lib/db';
+import { db, upsertLocal, softDeleteLocal } from '../lib/db';
 import { AccountingTime, todayISO } from '../types/models';
 import type { ShellProps } from '../types/shell';
 
@@ -12,6 +12,21 @@ function monday(d:Date){return addDays(d,-((d.getDay()+6)%7));}
 function localDate(d:Date){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');}
 function localInput(d:Date){return localDate(d)+'T'+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0');}
 function overlap(l:AccountingTime,a:Date,b:Date){return l.ended_at?Math.max(0,Math.min(Date.parse(l.ended_at),b.getTime())-Math.max(Date.parse(l.started_at),a.getTime()))/3600000:0;}
+function hms(seconds:number){const n=Math.max(0,Math.round(seconds));return [Math.floor(n/3600),Math.floor(n%3600/60),n%60].map(v=>String(v).padStart(2,'0')).join(':');}
+type Slice={name:string;hours:number;color:string};
+function Donut({title,items}:{title:string;items:Slice[]}){
+ const total=items.reduce((a,x)=>a+x.hours,0);let offset=0;
+ return <section className="card text-xs space-y-2"><h3 className="font-semibold">{title}</h3><svg viewBox="0 0 220 220" className="w-full max-w-[260px] mx-auto" role="img" aria-label={title}><circle cx="110" cy="110" r="70" stroke="#e5e7eb" strokeWidth="28" fill="none"/>{items.map((x,i)=>{const fraction=x.hours/total,begin=offset;offset+=fraction;const angle=(begin+fraction/2)*2*Math.PI-Math.PI/2;return <g key={i}><circle cx="110" cy="110" r="70" pathLength="100" stroke={x.color} strokeWidth="28" fill="none" strokeDasharray={(fraction*100)+' '+(100-fraction*100)} strokeDashoffset={-begin*100} transform="rotate(-90 110 110)"><title>{x.name}: {hms(x.hours*3600)} ({(fraction*100).toFixed(1)}%)</title></circle>{fraction>=.045&&<text x={110+91*Math.cos(angle)} y={110+91*Math.sin(angle)} textAnchor="middle" dominantBaseline="middle" fontSize="9">{(fraction*100).toFixed(0)}%</text>}</g>})}<text x="110" y="108" textAnchor="middle" fontSize="16" fontWeight="bold">{hms(total*3600)}</text><text x="110" y="124" textAnchor="middle" fontSize="10">Всего</text></svg><div className="max-h-40 overflow-y-auto space-y-1">{items.map((x,i)=><div key={i} className="flex items-center gap-2"><span className="w-2.5 h-2.5 shrink-0" style={{background:x.color}}/><span className="flex-1 truncate" title={x.name}>{x.name}</span><span>{(x.hours/total*100).toFixed(1)}%</span><span className="font-mono">{hms(x.hours*3600)}</span></div>)}</div></section>;
+}
+function ClockRange({start,end,onChange}:{start:string;end:string;onChange:(which:'start'|'end',time:string)=>void}){
+ const [drag,setDrag]=useState<'start'|'end'|null>(null);
+ const mins=(s:string)=>Number(s.slice(0,2))*60+Number(s.slice(3,5));
+ const point=(s:string)=>{const a=mins(s)/1440*Math.PI*2-Math.PI/2;return [100+76*Math.cos(a),100+76*Math.sin(a)];};
+ const [sx,sy]=point(start||'00:00'),[ex,ey]=point(end||'00:00');
+ const setFromPointer=(e:React.PointerEvent<SVGSVGElement>,which:'start'|'end')=>{const rect=e.currentTarget.getBoundingClientRect();const angle=Math.atan2((e.clientY-rect.top)/rect.height-.5,(e.clientX-rect.left)/rect.width-.5)+Math.PI/2;const m=(Math.round(((angle+2*Math.PI)%(2*Math.PI))/(2*Math.PI)*1440/5)*5)%1440;onChange(which,String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')+':00');};
+ const length=(mins(end||'00:00')-mins(start||'00:00')+1440)%1440;
+ return <div className="text-center"><svg viewBox="0 0 200 200" className="w-48 h-48 mx-auto touch-none" onPointerMove={e=>{if(drag)setFromPointer(e,drag)}} onPointerUp={()=>setDrag(null)} onPointerCancel={()=>setDrag(null)}><circle cx="100" cy="100" r="76" stroke="#e5e7eb" strokeWidth="10" fill="none"/><circle cx="100" cy="100" r="76" pathLength="1440" stroke="#64748b" strokeWidth="10" fill="none" strokeDasharray={length+' '+(1440-length)} strokeDashoffset={-mins(start||'00:00')} transform="rotate(-90 100 100)"/>{[0,6,12,18].map(h=><text key={h} x={100+92*Math.sin(h/24*Math.PI*2)} y={100-92*Math.cos(h/24*Math.PI*2)} fontSize="9" dominantBaseline="middle" textAnchor="middle">{h}</text>)}{(['start','end'] as const).map(which=><circle key={which} cx={which==='start'?sx:ex} cy={which==='start'?sy:ey} r="10" fill={which==='start'?'#1f2937':'#64748b'} stroke="white" strokeWidth="2" style={{cursor:'grab'}} onPointerDown={e=>{e.preventDefault();e.currentTarget.ownerSVGElement?.setPointerCapture(e.pointerId);setDrag(which);}}/>)}<text x="100" y="96" textAnchor="middle" fontSize="12">{start.slice(0,5)} — {end.slice(0,5)}</text><text x="100" y="113" textAnchor="middle" fontSize="11">{hms(length*60)}</text></svg><p className="text-[10px] text-ink-muted">Перемещайте указатели начала и конца (шаг 5 минут).</p></div>;
+}
 export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const [mode, setMode] = useState<'timer' | 'analytics' | 'week' | 'table'>('timer');
   const [week,setWeek]=useState(()=>monday(new Date()));
@@ -20,6 +35,11 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
   const [saving,setSaving]=useState(false);
   const [filters,setFilters]=useState<Record<string,string>>({});
   const [sort,setSort]=useState({key:'start',desc:true});
+  const [period,setPeriod]=useState('week');
+  const [fromDate,setFromDate]=useState(()=>localDate(monday(new Date())));
+  const [toDate,setToDate]=useState(()=>localDate(new Date()));
+  const [sphereIds,setSphereIds]=useState<string[]>([]);
+  const [projectIds,setProjectIds]=useState<string[]>([]);
   const [description, setDescription] = useState('');
   const [projectId, setProjectId] = useState('');
   const [sphereId, setSphereId] = useState('');
@@ -39,7 +59,7 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
       .slice(0, 5);
   }, [description, logs]);
 
-  async function startTimer(override?: { description: string; sphere_id: string; project_id?: string | null }) {
+  async function startTimer(override?: { description: string; sphere_id: string; project_id?: string | null; task_id?: string|null; tags?:string[] }) {
     if (activeTimer) {
       const endedAt = new Date().toISOString();
       await upsertLocal('accounting_time', {
@@ -53,7 +73,7 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
     const spId = override?.sphere_id || proj?.sphere_id || sphereId || spheres[0]?.id;
     if (!spId) return;
 
-    let linkedTaskId: string | null = null;
+    let linkedTaskId: string | null = override?.task_id || null;
     if (isTask && !override) {
       const existing = await db.task.filter((t) => !t.is_deleted && t.title.toLowerCase() === desc.toLowerCase()).first();
       if (existing) {
@@ -74,12 +94,12 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
     await upsertLocal<AccountingTime>('accounting_time', {
       description: desc,
       sphere_id: spId,
-      project_id: proj?.id || null,
+      project_id: override?.project_id ?? proj?.id ?? null,
       task_id: linkedTaskId,
       started_at: new Date().toISOString(),
       ended_at: null,
       duration_sec: null,
-      tags: [],
+      tags: override?.tags || [],
     });
     setDescription('');
   }
@@ -137,6 +157,15 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
     return map;
   }, [logs, today]);
 
+  const periodStart=period==='week'?monday(now):period==='lastweek'?addDays(monday(now),-7):period==='month'?new Date(now.getFullYear(),now.getMonth(),1):period==='lastmonth'?new Date(now.getFullYear(),now.getMonth()-1,1):new Date(fromDate+'T00:00:00');
+  const periodEnd=period==='week'?addDays(monday(now),7):period==='lastweek'?monday(now):period==='month'?new Date(now.getFullYear(),now.getMonth()+1,1):period==='lastmonth'?new Date(now.getFullYear(),now.getMonth(),1):addDays(new Date(toDate+'T00:00:00'),1);
+  const analysisLogs=logs.filter(l=>(!sphereIds.length||sphereIds.includes(l.sphere_id))&&(!projectIds.length||projectIds.includes(l.project_id||''))&&overlap(l,periodStart,periodEnd)>0);
+  const groups=(kind:'sphere'|'project')=>{const map=new Map<string,Slice>();for(const l of analysisLogs){const id=kind==='sphere'?l.sphere_id:l.project_id||'';const obj=kind==='sphere'?spheres.find(s=>s.id===id):projects.find(p=>p.id===id);const previous=map.get(id);map.set(id,{name:obj?.name||(kind==='project'?'Без проекта':'Без сферы'),color:obj?.color_hex||'#9ca3af',hours:(previous?.hours||0)+overlap(l,periodStart,periodEnd)});}return Array.from(map.values()).sort((a,b)=>b.hours-a.hours);};
+  const daily:{date:string;hours:number}[]=[];
+  if(mode==='analytics'&&periodEnd>periodStart){for(let day=periodStart;day<periodEnd&&daily.length<3660;day=addDays(day,1)){daily.push({date:localDate(day),hours:analysisLogs.reduce((a,l)=>a+overlap(l,day,addDays(day,1)),0)});}}
+  const maxHours=Math.max(1,...daily.map(d=>d.hours));
+  async function removeEntry(){if(!draft?.original||saving||!confirm('Удалить запись времени?'))return;setSaving(true);try{await softDeleteLocal('accounting_time',draft.original.id);setDraft(null);}catch(e){setError(String(e));}finally{setSaving(false);}}
+  async function repeatEntry(){if(!draft?.original||saving)return;setSaving(true);try{const l=await db.accounting_time.get(draft.original.id);if(!l||l.is_deleted)throw Error('Запись не найдена');await startTimer({description:l.description,sphere_id:l.sphere_id,project_id:l.project_id,task_id:l.task_id,tags:l.tags});setDraft(null);}catch(e){setError(String(e));}finally{setSaving(false);}}
   const totalTodayHours = Object.values(hoursBySphere).reduce((a, b) => a + b, 0);
 
   const sidebar = (
@@ -148,7 +177,7 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
         Таймер и лента
       </button>
       <button className={mode === 'analytics' ? 'btn-primary w-full' : 'btn-secondary w-full'} onClick={() => setMode('analytics')}>
-        Аналитика по сферам
+        Аналитика
       </button>
       <div className="border-t border-border pt-2 font-mono">
         <p className="text-ink-muted">Отслежено сегодня:</p>
@@ -161,7 +190,7 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
 
   return (
     <Layout {...shell} sidebarContent={sidebar}>
-      <h1 className="text-lg font-semibold mb-3">Трекинг времени (встроенный Realtime-таймер)</h1>
+      <h1 className="text-lg font-semibold mb-3">Трекер времени</h1>
 
       {mode === 'timer' ? (
         <div className="space-y-4">
@@ -265,26 +294,16 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
           <div className="flex flex-wrap gap-2 items-center"><button className="btn-secondary" onClick={()=>setWeek(w=>addDays(w,-7))}>←</button><b>{localDate(week)} — {localDate(days[6])}</b><button className="btn-secondary" onClick={()=>setWeek(w=>addDays(w,7))}>→</button><button className="btn-secondary" onClick={()=>setWeek(monday(new Date()))}>Сегодня</button><input aria-label="Выбрать неделю" type="date" className="input max-w-[170px]" value={localDate(week)} onChange={e=>{if(e.target.value)setWeek(monday(new Date(e.target.value+'T00:00:00')));}}/></div>
           <div className="min-w-[760px] grid text-xs" style={{gridTemplateColumns:'48px repeat(7,minmax(0,1fr))'}}><div/>{days.map(d=><div key={localDate(d)} className="text-center font-semibold border-b border-border p-2">{d.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'numeric'})}</div>)}
           <div className="relative" style={{height:1152}}>{Array.from({length:24},(_,h)=><span key={h} className="absolute text-ink-muted" style={{top:h*48}}>{String(h).padStart(2,'0')}:00</span>)}</div>
-          {days.map(d=>{const next=addDays(d,1),a=d.getTime(),b=next.getTime();const entries=logs.filter(l=>Date.parse(l.started_at)<b&&Date.parse(l.ended_at||now.toISOString())>a).sort((x,y)=>Date.parse(x.started_at)-Date.parse(y.started_at));const lanes:number[]=[];const blocks=entries.map(l=>{const start=Math.max(a,Date.parse(l.started_at)),end=Math.min(b,Date.parse(l.ended_at||now.toISOString()));let lane=lanes.findIndex(x=>x<=start);if(lane<0)lane=lanes.length;lanes[lane]=end;return {l,start,end,lane};});return <div key={localDate(d)} className="relative border-l border-border" style={{height:1152}}>{Array.from({length:24},(_,h)=><div key={h} className="absolute w-full border-t border-border" style={{top:h*48}}/>)}{blocks.map(({l,start,end,lane})=>{const color=projects.find(p=>p.id===l.project_id)?.color_hex||spheres.find(s=>s.id===l.sphere_id)?.color_hex||'#555555';const width=100/Math.max(1,lanes.length);return <button key={l.id} title={l.description+' '+new Date(start).toLocaleTimeString('ru-RU')+' — '+new Date(end).toLocaleTimeString('ru-RU')} onClick={()=>openEntry(l)} className="absolute rounded border border-white/50 overflow-hidden text-left text-xs text-white p-0.5" style={{top:(start-a)/(b-a)*1152,height:Math.max(4,(end-start)/(b-a)*1152),left:lane*width+'%',width:width+'%',backgroundColor:color,textShadow:'0 1px 2px #000'}}>{l.description}</button>;})}</div>;})}</div>
+          {days.map(d=>{const next=addDays(d,1),a=d.getTime(),b=next.getTime();const entries=logs.filter(l=>Date.parse(l.started_at)<b&&Date.parse(l.ended_at||now.toISOString())>a).sort((x,y)=>Date.parse(x.started_at)-Date.parse(y.started_at));const lanes:number[]=[];const blocks=entries.map(l=>{const start=Math.max(a,Date.parse(l.started_at)),end=Math.min(b,Date.parse(l.ended_at||now.toISOString()));let lane=lanes.findIndex(x=>x<=start);if(lane<0)lane=lanes.length;lanes[lane]=end;return {l,start,end,lane};});return <div key={localDate(d)} className="relative border-l border-border" style={{height:1152}}>{Array.from({length:24},(_,h)=><div key={h} className="absolute w-full border-t border-border" style={{top:h*48}}/>)}{blocks.map(({l,start,end,lane})=>{const color=projects.find(p=>p.id===l.project_id)?.color_hex||spheres.find(s=>s.id===l.sphere_id)?.color_hex||'#555555';const width=100/Math.max(1,lanes.length);return <button key={l.id} title={l.description+' '+new Date(start).toLocaleTimeString('ru-RU')+' — '+new Date(end).toLocaleTimeString('ru-RU')} onClick={()=>openEntry(l)} className="absolute rounded border border-white/50 overflow-hidden text-left text-xs text-white p-0.5" style={{top:(start-a)/(b-a)*1152,height:Math.max(4,(end-start)/(b-a)*1152),left:lane*width+'%',width:width+'%',backgroundColor:color,textShadow:'0 1px 2px #000'}}><span>{l.description}{projects.find(p=>p.id===l.project_id)?.name?', '+projects.find(p=>p.id===l.project_id)?.name:''}</span><span className="block font-mono">{hms((Date.parse(l.ended_at||now.toISOString())-Date.parse(l.started_at))/1000)}</span></button>;})}</div>;})}</div>
         </div>
       ) : (
-        <div className="card space-y-2 text-xs">
-          <h2 className="text-sm font-semibold">Распределение часов сегодня по 14 категориям</h2>
-          {spheres.map((s) => {
-            const h = hoursBySphere[s.id] || 0;
-            return (
-              <div key={s.id} className="flex items-center gap-2">
-                <span className="w-48 truncate">{s.name}</span>
-                <div className="flex-1 h-2.5 bg-surface-muted border border-border">
-                  <div className="h-full bg-ink" style={{ width: `${Math.min(100, (h / 8) * 100)}%` }} />
-                </div>
-                <span className="font-mono w-14 text-right">{h.toFixed(2)} ч</span>
-              </div>
-            );
-          })}
+        <div className="space-y-3">
+          <div className="card space-y-2 text-xs"><div className="flex flex-wrap gap-2 items-center"><select className="input max-w-xs" value={period} onChange={e=>setPeriod(e.target.value)}>{[['week','Эта неделя'],['lastweek','Прошлая неделя'],['month','Этот месяц'],['lastmonth','Прошлый месяц'],['custom','Конкретный период']].map(([v,label])=><option key={v} value={v}>{label}</option>)}</select>{period==='custom'&&<><label>С<input type="date" className="input" value={fromDate} onChange={e=>setFromDate(e.target.value)}/></label><label>По<input type="date" className="input" value={toDate} onChange={e=>setToDate(e.target.value)}/></label></>}</div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">{[{title:'Сферы',options:spheres,selected:sphereIds,set:setSphereIds},{title:'Проекты',options:[{id:'',name:'Без проекта'},...projects],selected:projectIds,set:setProjectIds}].map(f=><details key={f.title} className="border border-border p-2"><summary className="cursor-pointer">{f.title} ({f.selected.length||'все'})</summary><button className="btn-ghost" onClick={()=>f.set([])}>Сбросить</button><div className="max-h-40 overflow-y-auto">{f.options.map(o=><label key={o.id} className="flex gap-2 p-1"><input type="checkbox" checked={f.selected.includes(o.id)} onChange={e=>f.set(e.target.checked?[...f.selected,o.id]:f.selected.filter(id=>id!==o.id))}/>{o.name}</label>)}</div></details>)}</div></div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3"><section className="card lg:col-span-2 space-y-2 text-xs min-w-0"><h2 className="font-semibold">Время по дням</h2>{!daily.length?<p>Укажите корректный период.</p>:<div className="overflow-x-auto"><div className="flex gap-2 items-end border-b border-border" style={{minWidth:Math.max(300,daily.length*35)}}>{daily.map(d=><div key={d.date} className="flex-1 min-w-[26px] flex flex-col items-center justify-end" title={d.date+': '+hms(d.hours*3600)}><div className="text-[9px]">{d.hours?d.hours.toFixed(1):''}</div><div className="w-4/5 bg-ink" style={{height:Math.max(1,d.hours/maxHours*230)}}/><span className="text-[10px] whitespace-nowrap">{d.date.slice(5)}</span></div>)}</div></div>}<p className="text-ink-muted">Высота столбцов — часы. Наведите курсор для точного времени.</p>{daily.length===3660&&<p>График ограничен 3660 днями.</p>}</section><div className="space-y-3"><Donut title="По сферам" items={groups('sphere')}/><Donut title="По проектам" items={groups('project')}/></div></div>
         </div>
       )}
-      {draft&&<div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"><form onSubmit={saveEntry} className="card w-full max-w-lg space-y-3"><h2 className="font-semibold">{draft.original?'Редактировать запись':'Новая запись времени'}</h2><input required className="input" placeholder="Описание" value={draft.description} onChange={e=>setDraft({...draft,description:e.target.value})}/><label>Сфера<select required className="input" value={draft.sphere} onChange={e=>setDraft({...draft,sphere:e.target.value,project:''})}><option value="">Выбрать сферу</option>{spheres.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Проект<select className="input" value={draft.project} onChange={e=>{const p=projects.find(p=>p.id===e.target.value);setDraft({...draft,project:e.target.value,sphere:p?.sphere_id||draft.sphere});}}><option value="">Без проекта</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}{draft.project&&!projects.some(p=>p.id===draft.project)&&<option value={draft.project}>Удалённый проект</option>}</select></label><label>Начало<input required type="datetime-local" step="1" className="input" value={draft.start} onChange={e=>setDraft({...draft,start:e.target.value})}/></label><label>Конец<input required={!draft.original||!!draft.original.ended_at} type="datetime-local" step="1" className="input" value={draft.end} onChange={e=>setDraft({...draft,end:e.target.value})}/></label>{error&&<p role="alert" className="text-red-700">{error}</p>}<div className="flex justify-end gap-2"><button type="button" disabled={saving} className="btn-secondary" onClick={()=>setDraft(null)}>Отмена</button><button disabled={saving} className="btn-primary">Сохранить</button></div></form></div>}
+      {draft&&<div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"><form onSubmit={saveEntry} className="card w-full max-w-lg max-h-[90vh] overflow-y-auto space-y-3"><h2 className="font-semibold">{draft.original?'Редактировать запись':'Новая запись времени'}</h2><input required className="input" placeholder="Описание" value={draft.description} onChange={e=>setDraft({...draft,description:e.target.value})}/><label>Сфера<select required className="input" value={draft.sphere} onChange={e=>setDraft({...draft,sphere:e.target.value,project:''})}><option value="">Выбрать сферу</option>{spheres.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Проект<select className="input" value={draft.project} onChange={e=>{const p=projects.find(p=>p.id===e.target.value);setDraft({...draft,project:e.target.value,sphere:p?.sphere_id||draft.sphere});}}><option value="">Без проекта</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}{draft.project&&!projects.some(p=>p.id===draft.project)&&<option value={draft.project}>Удалённый проект</option>}</select></label><label>Дата начала<input required type="date" className="input" value={draft.start.slice(0,10)} onChange={e=>{const delta=new Date(e.target.value+'T00:00:00').getTime()-new Date(draft.start.slice(0,10)+'T00:00:00').getTime();const end=draft.end?localInput(new Date(new Date(draft.end).getTime()+delta)):'';setDraft({...draft,start:e.target.value+'T'+draft.start.slice(11),end});}}/></label><div className="grid grid-cols-2 gap-2"><label>Начало<input required type="time" step="1" className="input" value={draft.start.slice(11)} onChange={e=>setDraft({...draft,start:draft.start.slice(0,10)+'T'+e.target.value})}/></label><label>Конец<input required={!draft.original||!!draft.original.ended_at} type="time" step="1" className="input" value={draft.end.slice(11)} onChange={e=>{const time=e.target.value;const date=draft.start.slice(0,10);setDraft({...draft,end:time?(time<draft.start.slice(11)?localDate(addDays(new Date(date+'T00:00:00'),1)):date)+'T'+time:''});}}/></label></div>{draft.end&&<><ClockRange start={draft.start.slice(11)} end={draft.end.slice(11)} onChange={(which,time)=>{const date=draft.start.slice(0,10),st=which==='start'?time:draft.start.slice(11),en=which==='end'?time:draft.end.slice(11);setDraft({...draft,start:date+'T'+st,end:(en<st?localDate(addDays(new Date(date+'T00:00:00'),1)):date)+'T'+en});}}/><p className="text-xs text-ink-muted">Дата окончания: {draft.end.slice(0,10)}. Если конец раньше начала, запись переходит на следующие сутки.</p></>}{error&&<p role="alert" className="text-red-700">{error}</p>}<div className="flex flex-wrap justify-end gap-2">{draft.original&&<><button type="button" disabled={saving} className="btn-secondary" onClick={removeEntry}>Удалить</button><button type="button" disabled={saving} className="btn-secondary" onClick={repeatEntry}><Play size={14}/> Повторить таймер</button></>}<button type="button" disabled={saving} className="btn-secondary" onClick={()=>setDraft(null)}>Отмена</button><button disabled={saving} className="btn-primary">Сохранить</button></div></form></div>}
     </Layout>
   );
 };
