@@ -121,10 +121,10 @@ export function newId(): string {
   return crypto.randomUUID();
 }
 
-export async function upsertLocal<T extends { id: string; created_at?: string; updated_at?: string; is_deleted?: boolean }>(
+export async function upsertLocal<T extends Record<string, any> = Record<string, any>>(
   tableName: SyncableTable,
-  partial: Omit<T, 'id' | 'created_at' | 'updated_at' | 'is_deleted'> & Partial<Pick<T, 'id' | 'created_at' | 'is_deleted'>>
-): Promise<T> {
+  partial: Record<string, any>
+): Promise<T & { id: string; created_at: string; updated_at: string; is_deleted: boolean }> {
   const now = new Date().toISOString();
   const record = {
     ...partial,
@@ -132,7 +132,7 @@ export async function upsertLocal<T extends { id: string; created_at?: string; u
     created_at: partial.created_at || now,
     updated_at: now,
     is_deleted: partial.is_deleted ?? false,
-  } as unknown as T;
+  };
 
   const tbl = db.table(tableName);
   await tbl.put(record);
@@ -140,11 +140,11 @@ export async function upsertLocal<T extends { id: string; created_at?: string; u
     table_name: tableName,
     record_id: record.id,
     operation: 'upsert',
-    payload: record as unknown as Record<string, unknown>,
+    payload: record,
     created_at: now,
     retries: 0,
   });
-  return record;
+  return record as T & { id: string; created_at: string; updated_at: string; is_deleted: boolean };
 }
 
 export async function softDeleteLocal(tableName: SyncableTable, id: string): Promise<void> {
