@@ -169,6 +169,6 @@ export function subscribeTimerRealtime(): () => void {
     .subscribe();
 
   return () => {
-    supabase.removeChannel(channel);
+    supabase?.removeChannel(channel);
   };
 }
