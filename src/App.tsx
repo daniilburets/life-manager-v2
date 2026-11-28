@@ -72,7 +72,7 @@ export const App: React.FC = () => {
     onSelectTab: setActiveTab,
     syncing,
     onManualSync: runSync,
-    onSignOut: supabase && authenticated ? () => supabase.auth.signOut() : undefined,
+    onSignOut: supabase && authenticated ? () => supabase?.auth.signOut() : undefined,
   };
 
   switch (activeTab) {
