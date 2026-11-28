@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Menu, X, RefreshCw, Square, Wifi, WifiOff, LogOut, Monitor, Sparkles } from 'lucide-react';
 import { db, upsertLocal } from '../lib/db';
-import { APP_TABS, TabKey } from '../types/models';
+import { SearchSelect } from './SearchSelect';
+import { APP_TABS, TabKey, AccountingTime } from '../types/models';
 
 interface LayoutProps {
   activeTab: TabKey;
@@ -30,6 +31,26 @@ export const Layout: React.FC<LayoutProps> = ({
   onManualSync,
   onSignOut,
 }) => {
+  const [timerDraft,setTimerDraft]=useState<{id:string;description:string;sphere:string;project:string;start:string}|null>(null);
+  const [timerError,setTimerError]=useState('');
+  const [timerSaving,setTimerSaving]=useState(false);
+  const spheres=useLiveQuery(()=>db.sphere_of_life.filter(s=>!s.is_deleted).sortBy('sort_order'),[],[]);
+  const projects=useLiveQuery(()=>db.projects.filter(p=>!p.is_deleted).toArray(),[],[]);
+  function openTimer(t:AccountingTime){
+    const d=new Date(t.started_at),pad=(n:number)=>String(n).padStart(2,'0');
+    setTimerError('');setTimerDraft({id:t.id,description:t.description,sphere:t.sphere_id,project:t.project_id||'',start:d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())});
+  }
+  async function saveTimer(e:React.FormEvent){
+    e.preventDefault();if(!timerDraft||timerSaving)return;
+    const start=new Date(timerDraft.start);
+    if(!timerDraft.description.trim()||!timerDraft.sphere||!Number.isFinite(start.getTime())||start.getTime()>Date.now()){setTimerError('Проверьте описание, сферу и время начала');return;}
+    setTimerSaving(true);
+    try{await db.transaction('rw',db.accounting_time,db.sync_queue,async()=>{
+      const current=await db.accounting_time.get(timerDraft.id);
+      if(!current||current.is_deleted||current.ended_at)throw Error('Таймер уже остановлен или удалён');
+      await upsertLocal('accounting_time',{...current,description:timerDraft.description.trim(),sphere_id:timerDraft.sphere,project_id:timerDraft.project||null,started_at:start.toISOString()});
+    });setTimerDraft(null);}catch(e){setTimerError(e instanceof Error?e.message:String(e));}finally{setTimerSaving(false);}
+  }
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [tick, setTick] = useState(Date.now());
@@ -105,8 +126,7 @@ export const Layout: React.FC<LayoutProps> = ({
         {activeTimer && (
           <div className="flex items-center gap-2 border border-ink bg-surface-muted px-2.5 py-1 text-xs">
             <span className="inline-block w-2 h-2 bg-ink animate-pulse" />
-            <span className="max-w-[140px] truncate font-medium">{activeTimer.description || 'Без названия'}</span>
-            <span className="font-mono font-semibold">{formatDuration(elapsedSec)}</span>
+            <button type="button" className="flex items-center gap-2 text-left" title="Редактировать таймер" onClick={()=>openTimer(activeTimer)}><span className="max-w-[140px] truncate font-medium">{activeTimer.description||'Без названия'}</span><span className="font-mono font-semibold">{formatDuration(elapsedSec)}</span></button>
             <button type="button" onClick={stopActiveTimer} className="btn-primary px-1.5 py-0.5 text-xs" title="Стоп">
               <Square className="w-3 h-3" />
             </button>
@@ -171,6 +191,7 @@ export const Layout: React.FC<LayoutProps> = ({
         {/* Основная рабочая область */}
         <main className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-5">{children}</main>
       </div>
+      {timerDraft&&<div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"><form onSubmit={saveTimer} className="card w-full max-w-lg space-y-3 max-h-[90vh] overflow-y-auto"><h2 className="font-semibold">Редактировать активный таймер</h2><label>Описание<input required className="input" value={timerDraft.description} onChange={e=>setTimerDraft({...timerDraft,description:e.target.value})}/></label><SearchSelect options={spheres} value={timerDraft.sphere} placeholder="Сфера жизни" onChange={id=>setTimerDraft({...timerDraft,sphere:id,project:projects.find(p=>p.id===timerDraft.project)?.sphere_id===id?timerDraft.project:''})}/><SearchSelect options={projects.filter(p=>!timerDraft.sphere||p.sphere_id===timerDraft.sphere)} value={timerDraft.project} placeholder="Проект" onChange={id=>setTimerDraft({...timerDraft,project:id,sphere:projects.find(p=>p.id===id)?.sphere_id||timerDraft.sphere})}/><label>Начало<input required type="datetime-local" step="1" className="input" value={timerDraft.start} onChange={e=>setTimerDraft({...timerDraft,start:e.target.value})}/></label>{timerError&&<p role="alert" className="text-red-700">{timerError}</p>}<div className="flex justify-end gap-2"><button type="button" disabled={timerSaving} className="btn-secondary" onClick={()=>setTimerDraft(null)}>Отмена</button><button disabled={timerSaving} className="btn-primary">Сохранить</button></div></form></div>}
     </div>
   );
 };
