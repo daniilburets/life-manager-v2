@@ -100,6 +100,9 @@ export interface DailyBiometrics extends BaseEntity {
 }
 
 export interface DailyHabit extends BaseEntity {
+  project_id?: string | null;
+  reward_xp?: number;
+  reward_sapphires?: number;
   name: string;
   sphere_id?: string | null;
   habit_type: 'boolean' | 'numeric';
@@ -119,6 +122,8 @@ export interface DailyHabitLog extends BaseEntity {
 }
 
 export interface AbstinenceStreak extends BaseEntity {
+  reward_xp?: number;
+  reward_sapphires?: number;
   title: string;
   streak_type: 'abstinence' | 'countdown';
   started_at: string;
