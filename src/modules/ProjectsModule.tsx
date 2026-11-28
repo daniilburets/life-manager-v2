@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Plus, Award, Flame } from 'lucide-react';
+import { Plus, Award, Flame, Edit2 } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal, adjustGameMetric } from '../lib/db';
-import { Project, ProjectEntityKind, ProjectStatus } from '../types/models';
+import { Project, ProjectEntityKind, ProjectStatus, Task, TaskPriority, TaskStatus, PRIORITIES, TASK_STATUSES, todayISO } from '../types/models';
 import type { ShellProps } from '../types/shell';
 
 export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKind }> = ({ shell, kind }) => {
@@ -11,6 +11,10 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
   const [viewMode, setViewMode] = useState<'cards' | 'list' | 'gantt' | 'graveyard'>('cards');
   const [sphereFilter, setSphereFilter] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<Project | null>(null);
+  const [taskDraft, setTaskDraft] = useState<{ original: Task | null; title: string; priority: TaskPriority; status: TaskStatus; planned_date: string; deadline_date: string; start_time: string; end_time: string } | null>(null);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [congrats, setCongrats] = useState<Project | null>(null);
   const [form, setForm] = useState({
     name: '',
@@ -40,10 +44,59 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
     return p.status !== 'cancelled';
   });
 
-  async function createItem(e: React.FormEvent) {
+  function openNew() {
+    setEditing(null);
+    setTaskDraft(null);
+    setError('');
+    setForm({ name: '', sphere_id: spheres[0]?.id || '', status: 'active', start_date: todayISO(), deadline_date: '', planned_budget_hours: '', planned_budget_money: '', reward_xp: '100', reward_sapphires: '5', color_hex: '#222222' });
+    setModalOpen(true);
+  }
+
+  function openEdit(p: Project) {
+    setEditing(p);
+    setTaskDraft(null);
+    setError('');
+    setForm({ name: p.name, sphere_id: p.sphere_id, status: p.status, start_date: p.start_date || '', deadline_date: p.deadline_date || '', planned_budget_hours: String(p.planned_budget_hours ?? ''), planned_budget_money: String(p.planned_budget_money ?? ''), reward_xp: String(p.reward_xp ?? 0), reward_sapphires: String(p.reward_sapphires ?? 0), color_hex: p.color_hex || '#222222' });
+    setModalOpen(true);
+  }
+
+  function openTask(t?: Task) {
+    setError('');
+    setTaskDraft({ original: t || null, title: t?.title || '', priority: t?.priority || 'P3', status: t?.status || 'ЗАПЛАНИРОВАННО', planned_date: t ? t.planned_date || '' : todayISO(), deadline_date: t?.deadline_date || '', start_time: t?.start_time || '', end_time: t?.end_time || '' });
+  }
+
+  async function saveLinkedTask() {
+    if (!editing || !taskDraft || !taskDraft.title.trim() || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const current = taskDraft.original ? await db.task.get(taskDraft.original.id) : null;
+      if (taskDraft.original && (!current || current.is_deleted)) throw new Error('Задача больше не существует');
+      await upsertLocal<Task>('task', {
+        ...(current || {}), title: taskDraft.title.trim(), project_id: editing.id,
+        sphere_id: current?.sphere_id ?? editing.sphere_id, priority: taskDraft.priority, status: taskDraft.status,
+        planned_date: taskDraft.planned_date || null, deadline_date: taskDraft.deadline_date || null,
+        start_time: taskDraft.start_time || null, end_time: taskDraft.end_time || null,
+        completed_date: taskDraft.status === 'ВЫПОЛНЕНО' ? current?.completed_date || todayISO() : null,
+      });
+      setTaskDraft(null);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось сохранить задачу'); }
+    finally { setSaving(false); }
+  }
+
+  async function saveItem(e: React.FormEvent) {
     e.preventDefault();
     if (!form.name.trim() || !form.sphere_id) return;
+    if (saving) return;
+    if (!/^#[0-9a-fA-F]{6}$/.test(form.color_hex)) { setError('Введите HEX в формате #RRGGBB'); return; }
+    if (isProject && form.start_date && form.deadline_date && form.deadline_date < form.start_date) { setError('Дедлайн раньше даты начала'); return; }
+    setSaving(true);
+    setError('');
+    try {
+    const current = editing ? await db.projects.get(editing.id) : null;
+    if (editing && (!current || current.is_deleted)) throw new Error('Запись больше не существует');
     await upsertLocal<Project>('projects', {
+      ...(current || {}),
       name: form.name.trim(),
       entity_kind: kind,
       sphere_id: form.sphere_id,
@@ -52,12 +105,14 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
       deadline_date: isProject ? form.deadline_date || null : null,
       planned_budget_hours: isProject && form.planned_budget_hours ? Number(form.planned_budget_hours) : null,
       planned_budget_money: isProject && form.planned_budget_money ? Number(form.planned_budget_money) : null,
-      decay_threshold_days: 30,
+      decay_threshold_days: current?.decay_threshold_days ?? 30,
       reward_xp: isProject ? Number(form.reward_xp || 0) : 0,
       reward_sapphires: isProject ? Number(form.reward_sapphires || 0) : 0,
       color_hex: form.color_hex,
     });
     setModalOpen(false);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось сохранить запись'); }
+    finally { setSaving(false); }
   }
 
   async function completeProject(p: Project) {
@@ -71,10 +126,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
     <div className="space-y-3 text-xs">
       <button
         className="btn-primary w-full"
-        onClick={() => {
-          setForm((f) => ({ ...f, sphere_id: spheres[0]?.id || '' }));
-          setModalOpen(true);
-        }}
+        onClick={openNew}
       >
         <Plus className="w-3.5 h-3.5" /> {isProject ? 'Новый проект' : 'Новая микросфера'}
       </button>
@@ -136,7 +188,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
                             <p className="font-medium">{ms.name}</p>
                             <p className="text-ink-muted font-mono">Задач: {msTasks} · {msHours.toFixed(1)}ч</p>
                           </div>
-                          <span className="w-3 h-3 border border-ink" style={{ backgroundColor: ms.color_hex || '#222' }} />
+                          <div className="flex items-center gap-2"><span className="w-3 h-3 border border-ink" style={{ backgroundColor: ms.color_hex || '#222' }} /><button type="button" className="btn-ghost p-1" title="Редактировать микросферу" aria-label="Редактировать микросферу" onClick={() => openEdit(ms)}><Edit2 className="w-3.5 h-3.5" /></button></div>
                         </div>
                       );
                     })}
@@ -163,7 +215,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
                 const pct = pTasks.length ? Math.round((pTasks.filter((t) => t.status === 'ВЫПОЛНЕНО').length / pTasks.length) * 100) : 0;
                 return (
                   <tr key={p.id} className="border-b border-border">
-                    <td className="py-2 pr-3 font-medium">{p.name}</td>
+                    <td className="py-2 pr-3 font-medium"><button type="button" className="text-left hover:underline" onClick={() => openEdit(p)}>{p.name}</button></td>
                     <td className="py-2 pr-3 font-mono">{p.start_date || '—'}</td>
                     <td className="py-2 pr-3 font-mono">{p.deadline_date || '—'}</td>
                     <td className="py-2 w-1/2">
@@ -197,7 +249,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
                     <h2 className="text-sm font-semibold">{p.name}</h2>
                     <p className="text-ink-muted">{spheres.find((s) => s.id === p.sphere_id)?.name}</p>
                   </div>
-                  <span className="badge font-mono">{p.status}</span>
+                  <div className="flex items-center gap-1"><span className="badge font-mono">{p.status}</span><button type="button" className="btn-ghost p-1" title="Редактировать проект" aria-label="Редактировать проект" onClick={() => openEdit(p)}><Edit2 className="w-3.5 h-3.5" /></button></div>
                 </div>
                 {decaying && (
                   <p className="text-red-700 flex items-center gap-1 font-medium">
@@ -222,8 +274,10 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
 
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <form onSubmit={createItem} className="card w-full max-w-md space-y-3 text-xs">
-            <h2 className="text-base font-semibold">{isProject ? 'Новый проект' : 'Новая микросфера'}</h2>
+          <div role="dialog" aria-modal="true" aria-label="Проект или микросфера" className={`card w-full max-h-[90vh] overflow-y-auto text-xs ${editing ? 'max-w-5xl' : 'max-w-md'}`}>
+          <h2 className="text-base font-semibold mb-3">{editing ? (isProject ? 'Редактировать проект' : 'Редактировать микросферу') : (isProject ? 'Новый проект' : 'Новая микросфера')}</h2>
+          <div className={editing ? 'grid grid-cols-1 md:grid-cols-2 gap-4' : ''}>
+          <form onSubmit={saveItem} className="space-y-3">
             <input className="input" required placeholder="Название" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             <select className="input" required value={form.sphere_id} onChange={(e) => setForm({ ...form, sphere_id: e.target.value })}>
               <option value="">Выберите сферу</option>
@@ -231,6 +285,11 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
             </select>
             {isProject && (
               <>
+                <label className="block">Статус
+                  <select className="input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as ProjectStatus })}>
+                    {([['idea','Идея'],['active','Активный'],['on_hold','На паузе'],['completed','Завершён'],['cancelled','Отменён'],['archived','В архиве']] as const).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                </label>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="text-ink-muted">Дата старта</label>
@@ -253,13 +312,43 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
             )}
             <div className="flex items-center gap-2">
               <label className="text-ink-muted">Цвет тайм-блоков:</label>
-              <input type="color" value={form.color_hex} onChange={(e) => setForm({ ...form, color_hex: e.target.value })} />
+              <input aria-label="Палитра цвета" type="color" value={/^#[0-9a-fA-F]{6}$/.test(form.color_hex) ? form.color_hex : '#222222'} onChange={(e) => setForm({ ...form, color_hex: e.target.value })} />
+              <input aria-label="HEX" className="input font-mono w-28" pattern="#[0-9a-fA-F]{6}" value={form.color_hex} onChange={(e) => setForm({ ...form, color_hex: e.target.value })} />
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary" onClick={() => setModalOpen(false)}>Отмена</button>
-              <button type="submit" className="btn-primary">Сохранить</button>
+              <button type="button" disabled={saving} className="btn-secondary" onClick={() => { setModalOpen(false); setTaskDraft(null); }}>Отмена</button>
+              <button type="submit" disabled={saving || !!taskDraft} className="btn-primary">Сохранить</button>
             </div>
           </form>
+          {editing && <section className="border-t md:border-t-0 md:border-l border-border pt-3 md:pt-0 md:pl-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-semibold text-sm">Задачи ({tasks.filter(t => t.project_id === editing.id).length})</h3>
+              <button type="button" disabled={saving || !!taskDraft} className="btn-secondary" onClick={() => openTask()}><Plus className="w-3.5 h-3.5" /> Новая задача</button>
+            </div>
+            {taskDraft && <div className="border border-border p-3 space-y-2">
+              <h4 className="font-semibold">{taskDraft.original ? 'Редактировать задачу' : 'Новая задача'}</h4>
+              <input className="input" placeholder="Название задачи" value={taskDraft.title} onChange={e => setTaskDraft({...taskDraft,title:e.target.value})}/>
+              <div className="grid grid-cols-2 gap-2">
+                <select aria-label="Приоритет" className="input" value={taskDraft.priority} onChange={e => setTaskDraft({...taskDraft,priority:e.target.value as TaskPriority})}>{PRIORITIES.map(p => <option key={p}>{p}</option>)}</select>
+                <select aria-label="Статус задачи" className="input" value={taskDraft.status} onChange={e => setTaskDraft({...taskDraft,status:e.target.value as TaskStatus})}>{TASK_STATUSES.map(t => <option key={t}>{t}</option>)}</select>
+                <label>Планируемая дата<input className="input" type="date" value={taskDraft.planned_date} onChange={e => setTaskDraft({...taskDraft,planned_date:e.target.value})}/></label>
+                <label>Дедлайн<input className="input" type="date" value={taskDraft.deadline_date} onChange={e => setTaskDraft({...taskDraft,deadline_date:e.target.value})}/></label>
+                <label>Начало<input className="input" type="time" value={taskDraft.start_time} onChange={e => setTaskDraft({...taskDraft,start_time:e.target.value})}/></label>
+                <label>Конец<input className="input" type="time" value={taskDraft.end_time} onChange={e => setTaskDraft({...taskDraft,end_time:e.target.value})}/></label>
+              </div>
+              <div className="flex justify-end gap-2"><button type="button" disabled={saving} className="btn-secondary" onClick={() => setTaskDraft(null)}>Отмена</button><button type="button" disabled={saving || !taskDraft.title.trim()} className="btn-primary" onClick={saveLinkedTask}>Сохранить задачу</button></div>
+            </div>}
+            <div className="space-y-1 max-h-80 overflow-y-auto">
+              {!tasks.some(t => t.project_id === editing.id) && <p className="text-ink-muted">Задач пока нет.</p>}
+              {tasks.filter(t => t.project_id === editing.id).map(t => <button key={t.id} type="button" disabled={saving || !!taskDraft} onClick={() => openTask(t)} className="w-full text-left border border-border p-2 hover:bg-surface-muted">
+                <span className={t.status === 'ВЫПОЛНЕНО' ? 'line-through' : 'font-medium'}>{t.title}</span>
+                <span className="block text-ink-muted">{t.priority} · {t.status}{t.planned_date ? ' · ' + t.planned_date : ''}</span>
+              </button>)}
+            </div>
+          </section>}
+          </div>
+          {error && <p role="alert" className="text-red-700 mt-2">{error}</p>}
+          </div>
         </div>
       )}
 
