@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Copy, Trash2, Edit2, CalendarClock } from 'lucide-react';
+import { SearchSelect } from '../components/SearchSelect';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal, softDeleteLocal } from '../lib/db';
 import { PRIORITIES, TASK_STATUSES, Task, TaskPriority, TaskStatus, todayISO } from '../types/models';
@@ -18,6 +19,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const [groupBy, setGroupBy] = useState<'none' | 'date' | 'project' | 'sphere' | 'priority'>('none');
   const [sortBy, setSortBy] = useState<'priority' | 'date'>('priority');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+  const [weekOffset,setWeekOffset]=useState(0);
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -33,6 +35,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
     start_time: '',
     end_time: '',
     deadline_date: '',
+    completed_date: '',
   });
 
   const tasks = useLiveQuery(() => db.task.filter((t) => !t.is_deleted).toArray(), [], []);
@@ -82,7 +85,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
     setEditing(null);
     setForm({
       title: '',
-      sphere_id: spheres[0]?.id || '',
+      sphere_id: '',
       project_id: '',
       priority: 'P3',
       status: 'ЗАПЛАНИРОВАННО',
@@ -90,6 +93,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
       start_time: '',
       end_time: '',
       deadline_date: '',
+    completed_date: '',
     });
     setModalOpen(true);
   }
@@ -106,6 +110,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
       start_time: t.start_time || '',
       end_time: t.end_time || '',
       deadline_date: t.deadline_date || '',
+      completed_date: t.completed_date || '',
     });
     setModalOpen(true);
   }
@@ -124,7 +129,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
       start_time: form.start_time || null,
       end_time: form.end_time || null,
       deadline_date: form.deadline_date || null,
-      completed_date: form.status === 'ВЫПОЛНЕНО' ? today : editing?.completed_date || null,
+      completed_date: form.completed_date || (form.status === 'ВЫПОЛНЕНО' ? today : null),
     });
     setModalOpen(false);
   }
@@ -144,15 +149,16 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   // Недельная сетка Пн-Вс (2 ряда по 4 карточки: 1-я карточка — статистика недели)
   const weekDays = useMemo(() => {
     const d = new Date();
+    d.setDate(d.getDate()+weekOffset*7);
     const day = d.getDay() || 7;
     const monday = new Date(d);
     monday.setDate(d.getDate() - day + 1);
     return Array.from({ length: 7 }, (_, i) => {
       const cur = new Date(monday);
       cur.setDate(monday.getDate() + i);
-      return cur.toISOString().slice(0, 10);
+      return [cur.getFullYear(),String(cur.getMonth()+1).padStart(2,'0'),String(cur.getDate()).padStart(2,'0')].join('-');
     });
-  }, []);
+  }, [weekOffset]);
 
   const filteredProjectsForForm = form.sphere_id
     ? projects.filter((p) => p.sphere_id === form.sphere_id)
@@ -245,18 +251,12 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
 
       <div>
         <p className="font-semibold uppercase text-ink-muted mb-1">Сфера</p>
-        <select className="input text-xs" value={sphereFilter} onChange={(e) => setSphereFilter(e.target.value)}>
-          <option value="">Все сферы</option>
-          {spheres.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
+        <SearchSelect options={spheres} value={sphereFilter} placeholder="Все сферы" onChange={id=>{setSphereFilter(id);if(id&&projects.find(p=>p.id===projectFilter)?.sphere_id!==id)setProjectFilter('');}}/>
       </div>
 
       <div>
         <p className="font-semibold uppercase text-ink-muted mb-1">Проект / Микросфера</p>
-        <select className="input text-xs" value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)}>
-          <option value="">Все</option>
-          {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
+        <SearchSelect options={projects.filter(p=>!sphereFilter||p.sphere_id===sphereFilter)} value={projectFilter} placeholder="Все проекты" onChange={setProjectFilter}/>
       </div>
 
       {viewMode === 'list' && (
@@ -313,6 +313,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
         </div>
       )}
 
+      {viewMode === 'week' && <div className="flex items-center justify-between gap-2 mb-3"><button className="btn-secondary" onClick={()=>setWeekOffset(n=>n-1)}>←</button><b>{weekDays[0]} — {weekDays[6]}</b><button className="btn-secondary" onClick={()=>setWeekOffset(0)}>Сегодня</button><button className="btn-secondary" onClick={()=>setWeekOffset(n=>n+1)}>→</button></div>}
       {viewMode === 'week' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="card bg-surface-muted space-y-1 text-xs">
@@ -384,14 +385,8 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
             <h2 className="text-base font-semibold">{editing ? 'Редактировать задачу' : 'Новая задача'}</h2>
             <input className="input" required placeholder="Текст задачи" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
             <div className="grid grid-cols-2 gap-2">
-              <select className="input" value={form.sphere_id} onChange={(e) => setForm({ ...form, sphere_id: e.target.value, project_id: '' })}>
-                <option value="">Сфера жизни</option>
-                {spheres.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-              <select className="input" value={form.project_id} onChange={(e) => setForm({ ...form, project_id: e.target.value })}>
-                <option value="">Проект / Микросфера</option>
-                {filteredProjectsForForm.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.entity_kind === 'project' ? 'П' : 'М'})</option>)}
-              </select>
+              <SearchSelect options={spheres} value={form.sphere_id} placeholder="Сфера жизни" onChange={id=>setForm(f=>({...f,sphere_id:id,project_id:!id||projects.find(p=>p.id===f.project_id)?.sphere_id===id?f.project_id:''}))}/>
+              <SearchSelect options={filteredProjectsForForm} value={form.project_id} placeholder="Проект / Микросфера" onChange={id=>setForm(f=>({...f,project_id:id,sphere_id:projects.find(p=>p.id===id)?.sphere_id||f.sphere_id}))}/>
             </div>
             <div className="flex gap-1">
               {PRIORITIES.map((p) => (
@@ -420,6 +415,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
                 <input type="date" className="input" value={form.deadline_date} onChange={(e) => setForm({ ...form, deadline_date: e.target.value })} />
               </div>
             </div>
+            <label className="block text-xs">Дата фактического выполнения<input type="date" className="input" value={form.completed_date} onChange={e=>setForm({...form,completed_date:e.target.value})}/></label>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" className="btn-secondary" onClick={() => setModalOpen(false)}>Отмена</button>
               <button type="submit" className="btn-primary">Сохранить</button>
