@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Home, Menu, X, RefreshCw, Square, Wifi, WifiOff, LogOut, Monitor, Sparkles, CheckSquare, Clock, Folder, Wallet, CalendarDays, Heart, BookOpen, Package, ShoppingBag, Utensils, BarChart3, Layers } from 'lucide-react';
+import { Menu, X, RefreshCw, Square, Wifi, WifiOff, LogOut, Monitor, Sparkles } from 'lucide-react';
 import { db, upsertLocal } from '../lib/db';
 import { APP_TABS, TabKey } from '../types/models';
 
@@ -83,8 +83,6 @@ export const Layout: React.FC<LayoutProps> = ({
     ? Math.max(0, Math.floor((tick - Date.parse(activeTimer.started_at)) / 1000))
     : 0;
 
-  const navIcons: Partial<Record<TabKey,typeof Home>> = {dashboard:Home,tasks:CheckSquare,time:Clock,projects:Folder,microspheres:Layers,finances:Wallet,day:CalendarDays,mood:Heart,reading:BookOpen,inventory:Package,consumables:Package,wishlist:ShoppingBag,food_diary:Utensils,food_stock:Utensils,products:Utensils,correlations:BarChart3};
-  const navigation = <nav className="lm-nav" aria-label="Модули приложения">{APP_TABS.map((tab,i)=>{const Icon=navIcons[tab.key]||Layers;return <React.Fragment key={tab.key}>{(i===0||APP_TABS[i-1].group!==tab.group)&&<p className="lm-kicker px-2 pt-2 pb-1">{tab.group}</p>}<button type="button" aria-current={activeTab===tab.key?'page':undefined} onClick={()=>{onSelectTab(tab.key);setDrawerOpen(false);}}><Icon size={15} className="shrink-0"/><span>{tab.key==='dashboard'?'Главная':tab.key==='time'?'Трекер времени':tab.key==='finances'?'Трекер финансов':tab.label}</span></button></React.Fragment>})}</nav>;
   const moduleControls=<div className="lm-module-controls"><p className="lm-kicker mb-3">Инструменты модуля</p>{sidebarContent}</div>;
   return (
     <div className="lm-shell min-h-screen flex flex-col bg-surface text-ink safe-top safe-bottom">
@@ -100,7 +98,7 @@ export const Layout: React.FC<LayoutProps> = ({
             <Menu className="w-4 h-4" />
           </button>
           <button type="button" onClick={()=>onSelectTab('dashboard')} className="lm-brand" title="На главную"><span className="lm-brand-mark"><Monitor size={21}/></span>Life Manager <Sparkles size={14}/></button>
-          <select className="input py-1 text-xs font-medium w-36 sm:w-48 md:hidden" value={activeTab} onChange={e=>onSelectTab(e.target.value as TabKey)} aria-label="Выбор модуля">{APP_TABS.map(t=><option key={t.key} value={t.key}>{t.label}</option>)}</select>
+          <select className="input lm-module-select py-2 text-sm font-medium" value={activeTab} onChange={e=>{onSelectTab(e.target.value as TabKey);setDrawerOpen(false);}} aria-label="Выбор модуля">{APP_TABS.map(t=><option key={t.key} value={t.key}>{t.group}: {t.key==='time'?'Трекер времени':t.key==='finances'?'Трекер финансов':t.label}</option>)}</select>
         </div>
 
         {/* Компактный виджет активного таймера */}
@@ -150,8 +148,7 @@ export const Layout: React.FC<LayoutProps> = ({
 
       <div className="flex-1 flex min-h-0">
         {/* Десктопная боковая панель */}
-        <aside className="lm-sidebar hidden md:flex md:w-60 lg:w-64 shrink-0 flex-col p-3 m-3 mr-0 self-start sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto gap-3">
-          {navigation}
+        <aside className="lm-sidebar hidden md:flex md:w-60 lg:w-64 shrink-0 flex-col p-3 m-3 mr-0 self-start sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto gap-3">
           {moduleControls}
         </aside>
 
@@ -166,8 +163,7 @@ export const Layout: React.FC<LayoutProps> = ({
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              {navigation}
-              {moduleControls}
+                  {moduleControls}
             </aside>
           </div>
         )}
