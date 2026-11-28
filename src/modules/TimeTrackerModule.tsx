@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Play, Square, RotateCcw, Plus, Edit2 } from 'lucide-react';
 import { Layout } from '../components/Layout';
@@ -49,6 +49,9 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
   const spheres = useLiveQuery(() => db.sphere_of_life.filter((s) => !s.is_deleted).sortBy('sort_order'), [], []);
   const projects = useLiveQuery(() => db.projects.filter((p) => !p.is_deleted).toArray(), [], []);
   const activeTimer = logs.find((l) => !l.ended_at);
+  const [tick,setTick]=useState(Date.now());
+  useEffect(()=>{if(!activeTimer)return;setTick(Date.now());const timer=window.setInterval(()=>setTick(Date.now()),1000);return ()=>window.clearInterval(timer);},[activeTimer?.id,activeTimer?.started_at]);
+
 
   const suggestions = useMemo(() => {
     if (!description.trim()) return [];
@@ -194,7 +197,8 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
 
       {mode === 'timer' ? (
         <div className="space-y-4">
-          <div className="card space-y-3">
+          {activeTimer?<section className="card p-6 space-y-4 text-center"><p className="text-xs text-ink-muted">Таймер работает</p><h2 className="text-lg font-semibold break-words">{activeTimer.description}</h2><div className="font-semibold tabular-nums" style={{fontSize:'clamp(2rem,6vw,5rem)',lineHeight:1.2}}>{hms(Math.max(0,(tick-Date.parse(activeTimer.started_at))/1000))}</div><p className="text-xs text-ink-muted">{spheres.find(s=>s.id===activeTimer.sphere_id)?.name}{projects.find(p=>p.id===activeTimer.project_id)?' · '+projects.find(p=>p.id===activeTimer.project_id)?.name:''}</p><div className="flex flex-wrap justify-center gap-3"><button className="btn-secondary px-5 py-3" onClick={()=>openEntry(activeTimer)}><Edit2 size={16}/> Редактировать</button><button className="btn-primary px-5 py-3" onClick={stopTimer}><Square size={16}/> Стоп</button></div></section>:(
+<div className="card space-y-4 p-6"><h2 className="text-lg font-semibold">Начать отслеживание</h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
               <div className="relative">
                 <input
@@ -248,7 +252,7 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
                     <Square className="w-3.5 h-3.5" /> Стоп
                   </button>
                 ) : (
-                  <button className="btn-primary" onClick={() => startTimer()}>
+                  <button className="btn-primary px-6 py-3 text-base" onClick={() => startTimer()}>
                     <Play className="w-3.5 h-3.5" /> Старт
                   </button>
                 )}
@@ -256,6 +260,8 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
             </div>
           </div>
 
+          
+)}
           <div className="space-y-1.5">
             {logs.slice(0, 25).map((l) => {
               const sp = spheres.find((s) => s.id === l.sphere_id);
