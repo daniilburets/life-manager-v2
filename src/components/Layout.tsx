@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Home, Menu, X, RefreshCw, Square, Wifi, WifiOff, LogOut } from 'lucide-react';
+import { Home, Menu, X, RefreshCw, Square, Wifi, WifiOff, LogOut, Monitor, Sparkles, CheckSquare, Clock, Folder, Wallet, CalendarDays, Heart, BookOpen, Package, ShoppingBag, Utensils, BarChart3, Layers } from 'lucide-react';
 import { db, upsertLocal } from '../lib/db';
 import { APP_TABS, TabKey } from '../types/models';
 
@@ -83,10 +83,13 @@ export const Layout: React.FC<LayoutProps> = ({
     ? Math.max(0, Math.floor((tick - Date.parse(activeTimer.started_at)) / 1000))
     : 0;
 
+  const navIcons: Partial<Record<TabKey,typeof Home>> = {dashboard:Home,tasks:CheckSquare,time:Clock,projects:Folder,microspheres:Layers,finances:Wallet,day:CalendarDays,mood:Heart,reading:BookOpen,inventory:Package,consumables:Package,wishlist:ShoppingBag,food_diary:Utensils,food_stock:Utensils,products:Utensils,correlations:BarChart3};
+  const navigation = <nav className="lm-nav" aria-label="Модули приложения">{APP_TABS.map((tab,i)=>{const Icon=navIcons[tab.key]||Layers;return <React.Fragment key={tab.key}>{(i===0||APP_TABS[i-1].group!==tab.group)&&<p className="lm-kicker px-2 pt-2 pb-1">{tab.group}</p>}<button type="button" aria-current={activeTab===tab.key?'page':undefined} onClick={()=>{onSelectTab(tab.key);setDrawerOpen(false);}}><Icon size={15} className="shrink-0"/><span>{tab.key==='dashboard'?'Главная':tab.key==='time'?'Трекер времени':tab.key==='finances'?'Трекер финансов':tab.label}</span></button></React.Fragment>})}</nav>;
+  const moduleControls=<div className="lm-module-controls"><p className="lm-kicker mb-3">Инструменты модуля</p>{sidebarContent}</div>;
   return (
-    <div className="min-h-screen flex flex-col bg-surface text-ink safe-top safe-bottom">
+    <div className="lm-shell min-h-screen flex flex-col bg-surface text-ink safe-top safe-bottom">
       {/* Верхняя панель (Header § 3.1) */}
-      <header className="sticky top-0 z-30 border-b border-ink bg-white px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+      <header className="lm-header sticky top-0 z-30 border-b px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -96,28 +99,8 @@ export const Layout: React.FC<LayoutProps> = ({
           >
             <Menu className="w-4 h-4" />
           </button>
-          <button
-            type="button"
-            onClick={() => onSelectTab('dashboard')}
-            className="btn-secondary px-2 py-1 text-xs"
-            title="На главную"
-          >
-            <Home className="w-4 h-4" />
-            <span className="hidden sm:inline">Главная</span>
-          </button>
-
-          <select
-            className="input py-1 text-xs font-medium w-48 sm:w-56"
-            value={activeTab}
-            onChange={(e) => onSelectTab(e.target.value as TabKey)}
-            aria-label="Выбор таба"
-          >
-            {APP_TABS.map((t) => (
-              <option key={t.key} value={t.key}>
-                {t.group}: {t.label}
-              </option>
-            ))}
-          </select>
+          <button type="button" onClick={()=>onSelectTab('dashboard')} className="lm-brand" title="На главную"><span className="lm-brand-mark"><Monitor size={21}/></span>Life Manager <Sparkles size={14}/></button>
+          <select className="input py-1 text-xs font-medium w-36 sm:w-48 md:hidden" value={activeTab} onChange={e=>onSelectTab(e.target.value as TabKey)} aria-label="Выбор модуля">{APP_TABS.map(t=><option key={t.key} value={t.key}>{t.label}</option>)}</select>
         </div>
 
         {/* Компактный виджет активного таймера */}
@@ -134,7 +117,7 @@ export const Layout: React.FC<LayoutProps> = ({
 
         {/* 5 активных метрик MVP (§ 2.2) + Статус синхронизации */}
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center gap-2 text-xs font-mono border border-border px-2 py-1 bg-surface-muted">
+          <div className="lm-metrics flex flex-wrap items-center gap-2 text-xs font-mono border px-3 py-2">
             <span title="Опыт">XP: <b>{metricVal('xp')}</b></span>
             <span className="text-border">|</span>
             <span title="Сапфиры">💎 <b>{metricVal('sapphires')}</b></span>
@@ -167,8 +150,9 @@ export const Layout: React.FC<LayoutProps> = ({
 
       <div className="flex-1 flex min-h-0">
         {/* Десктопная боковая панель */}
-        <aside className="hidden md:flex md:w-64 lg:w-72 shrink-0 flex-col border-r border-border bg-surface-muted p-3 overflow-y-auto gap-3">
-          {sidebarContent}
+        <aside className="lm-sidebar hidden md:flex md:w-60 lg:w-64 shrink-0 flex-col p-3 m-3 mr-0 self-start sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto gap-3">
+          {navigation}
+          {moduleControls}
         </aside>
 
         {/* Мобильный Drawer (< 768px) */}
@@ -182,13 +166,14 @@ export const Layout: React.FC<LayoutProps> = ({
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              {sidebarContent}
+              {navigation}
+              {moduleControls}
             </aside>
           </div>
         )}
 
         {/* Основная рабочая область */}
-        <main className="flex-1 overflow-y-auto p-3 sm:p-5">{children}</main>
+        <main className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-5">{children}</main>
       </div>
     </div>
   );
