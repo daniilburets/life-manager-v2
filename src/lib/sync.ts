@@ -1,7 +1,7 @@
 import { db, SYNCABLE_TABLES, newId } from './db';
 import { supabase } from './supabase';
 
-const LAST_SYNC_KEY = 'life_manager_sync_v3';
+const LAST_SYNC_KEY = 'life_manager_sync_v4';
 let runningSync: Promise<void> | null = null;
 
 export async function ensureLocalSeedData(): Promise<void> {
@@ -130,7 +130,10 @@ export async function pullFromSupabase(): Promise<void> {
   for (const tableName of SYNCABLE_TABLES) {
     const key = LAST_SYNC_KEY+':'+uid+':'+tableName;
     const dictionary = tableName === 'sphere_of_life' || tableName === 'accounts' || tableName === 'game_metrics';
-    const last = dictionary ? null : localStorage.getItem(key);
+    // A browser cache reset can remove IndexedDB without clearing localStorage.
+    // Never apply an incremental cursor to an empty local table.
+    const localCount = await db.table(tableName).count();
+    const last = dictionary || localCount === 0 ? null : localStorage.getItem(key);
     const next = new Date().toISOString();
     let cursor = '';
     let failed = false;
