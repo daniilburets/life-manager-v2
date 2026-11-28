@@ -1,0 +1,389 @@
+import React, { useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Plus, Copy, Trash2, Edit2, CalendarClock } from 'lucide-react';
+import { Layout } from '../components/Layout';
+import { db, upsertLocal, softDeleteLocal } from '../lib/db';
+import { PRIORITIES, TASK_STATUSES, Task, TaskPriority, TaskStatus, todayISO } from '../types/models';
+import type { ShellProps } from '../types/shell';
+
+type ViewMode = 'list' | 'week' | 'month';
+type StatusPreset = 'actual' | 'planned' | 'inbox' | 'in_progress' | 'done' | 'failed' | 'all';
+
+export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
+  const today = todayISO();
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [statusPreset, setStatusPreset] = useState<StatusPreset>('actual');
+  const [sphereFilter, setSphereFilter] = useState('');
+  const [projectFilter, setProjectFilter] = useState('');
+  const [groupBy, setGroupBy] = useState<'none' | 'date' | 'project' | 'sphere' | 'priority'>('none');
+  const [sortBy, setSortBy] = useState<'priority' | 'date'>('priority');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<Task | null>(null);
+
+  const [form, setForm] = useState({
+    title: '',
+    sphere_id: '',
+    project_id: '',
+    priority: 'P3' as TaskPriority,
+    status: 'ЗАПЛАНИРОВАННО' as TaskStatus,
+    planned_date: today,
+    start_time: '',
+    end_time: '',
+    deadline_date: '',
+  });
+
+  const tasks = useLiveQuery(() => db.task.filter((t) => !t.is_deleted).toArray(), [], []);
+  const spheres = useLiveQuery(() => db.sphere_of_life.filter((s) => !s.is_deleted).sortBy('sort_order'), [], []);
+  const projects = useLiveQuery(() => db.projects.filter((p) => !p.is_deleted).toArray(), [], []);
+  const timeLogs = useLiveQuery(() => db.accounting_time.filter((t) => !t.is_deleted && t.task_id).toArray(), [], []);
+
+  const hoursByTask = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const l of timeLogs) {
+      if (l.task_id) map[l.task_id] = (map[l.task_id] || 0) + (l.duration_sec || 0) / 3600;
+    }
+    return map;
+  }, [timeLogs]);
+
+  const filtered = useMemo(() => {
+    return tasks
+      .filter((t) => {
+        if (sphereFilter && t.sphere_id !== sphereFilter) return false;
+        if (projectFilter && t.project_id !== projectFilter) return false;
+        switch (statusPreset) {
+          case 'actual':
+            return Boolean(t.planned_date) && ['ЗАПЛАНИРОВАННО', 'В ПРОЦЕССЕ'].includes(t.status);
+          case 'planned':
+            return t.status.startsWith('ЗАПЛАНИРОВАННО');
+          case 'inbox':
+            return !t.planned_date && ['ЗАПЛАНИРОВАННО', 'В ПРОЦЕССЕ', 'КОГДА-НИБУДЬ'].includes(t.status);
+          case 'in_progress':
+            return t.status === 'В ПРОЦЕССЕ';
+          case 'done':
+            return ['ВЫПОЛНЕНО', 'ЧАСТИЧНО ВЫПОЛНЕНО'].includes(t.status);
+          case 'failed':
+            return ['НЕ ВЫПОЛНЕНО', 'НЕ АКТУАЛЬНО'].includes(t.status);
+          default:
+            return true;
+        }
+      })
+      .sort((a, b) => {
+        if (sortBy === 'priority') return a.priority.localeCompare(b.priority);
+        return (a.planned_date || '9999').localeCompare(b.planned_date || '9999');
+      });
+  }, [tasks, sphereFilter, projectFilter, statusPreset, sortBy]);
+
+  function openNew() {
+    setEditing(null);
+    setForm({
+      title: '',
+      sphere_id: spheres[0]?.id || '',
+      project_id: '',
+      priority: 'P3',
+      status: 'ЗАПЛАНИРОВАННО',
+      planned_date: today,
+      start_time: '',
+      end_time: '',
+      deadline_date: '',
+    });
+    setModalOpen(true);
+  }
+
+  function openEdit(t: Task) {
+    setEditing(t);
+    setForm({
+      title: t.title,
+      sphere_id: t.sphere_id || '',
+      project_id: t.project_id || '',
+      priority: t.priority,
+      status: t.status,
+      planned_date: t.planned_date || '',
+      start_time: t.start_time || '',
+      end_time: t.end_time || '',
+      deadline_date: t.deadline_date || '',
+    });
+    setModalOpen(true);
+  }
+
+  async function saveTask(e: React.FormEvent) {
+    e.preventDefault();
+    if (!form.title.trim()) return;
+    await upsertLocal<Task>('task', {
+      ...(editing || {}),
+      title: form.title.trim(),
+      sphere_id: form.sphere_id || null,
+      project_id: form.project_id || null,
+      priority: form.priority,
+      status: form.status,
+      planned_date: form.planned_date || null,
+      start_time: form.start_time || null,
+      end_time: form.end_time || null,
+      deadline_date: form.deadline_date || null,
+      completed_date: form.status === 'ВЫПОЛНЕНО' ? today : editing?.completed_date || null,
+    });
+    setModalOpen(false);
+  }
+
+  async function quickComplete(t: Task) {
+    const next: TaskStatus = t.status === 'ВЫПОЛНЕНО' ? 'ЗАПЛАНИРОВАННО' : 'ВЫПОЛНЕНО';
+    await upsertLocal('task', { ...t, status: next, completed_date: next === 'ВЫПОЛНЕНО' ? today : null });
+  }
+
+  async function quickReschedule(t: Task) {
+    const nextDate = prompt('Новая планируемая дата (ГГГГ-ММ-ДД):', t.planned_date || today);
+    if (nextDate !== null) {
+      await upsertLocal('task', { ...t, planned_date: nextDate || null });
+    }
+  }
+
+  // Недельная сетка Пн-Вс (2 ряда по 4 карточки: 1-я карточка — статистика недели)
+  const weekDays = useMemo(() => {
+    const d = new Date();
+    const day = d.getDay() || 7;
+    const monday = new Date(d);
+    monday.setDate(d.getDate() - day + 1);
+    return Array.from({ length: 7 }, (_, i) => {
+      const cur = new Date(monday);
+      cur.setDate(monday.getDate() + i);
+      return cur.toISOString().slice(0, 10);
+    });
+  }, []);
+
+  const filteredProjectsForForm = form.sphere_id
+    ? projects.filter((p) => p.sphere_id === form.sphere_id)
+    : projects;
+
+  const sidebar = (
+    <div className="space-y-3 text-xs">
+      <button className="btn-primary w-full" onClick={openNew}>
+        <Plus className="w-3.5 h-3.5" /> Новая задача
+      </button>
+
+      <div>
+        <p className="font-semibold uppercase text-ink-muted mb-1">Режим</p>
+        <div className="grid grid-cols-3 gap-1">
+          {(['list', 'week', 'month'] as const).map((m) => (
+            <button
+              key={m}
+              className={viewMode === m ? 'btn-primary py-1 text-xs' : 'btn-secondary py-1 text-xs'}
+              onClick={() => setViewMode(m)}
+            >
+              {m === 'list' ? 'Список' : m === 'week' ? 'Неделя' : 'Месяц'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <p className="font-semibold uppercase text-ink-muted mb-1">Статусы</p>
+        <select className="input text-xs" value={statusPreset} onChange={(e) => setStatusPreset(e.target.value as StatusPreset)}>
+          <option value="actual">Актуальные</option>
+          <option value="planned">Запланированные</option>
+          <option value="inbox">Входящие (без даты)</option>
+          <option value="in_progress">В процессе</option>
+          <option value="done">Выполненные</option>
+          <option value="failed">Не выполненные</option>
+          <option value="all">Все</option>
+        </select>
+      </div>
+
+      <div>
+        <p className="font-semibold uppercase text-ink-muted mb-1">Сфера</p>
+        <select className="input text-xs" value={sphereFilter} onChange={(e) => setSphereFilter(e.target.value)}>
+          <option value="">Все сферы</option>
+          {spheres.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      </div>
+
+      <div>
+        <p className="font-semibold uppercase text-ink-muted mb-1">Проект / Микросфера</p>
+        <select className="input text-xs" value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)}>
+          <option value="">Все</option>
+          {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      </div>
+
+      {viewMode === 'list' && (
+        <div className="grid grid-cols-2 gap-1.5">
+          <div>
+            <p className="font-semibold uppercase text-ink-muted mb-1">Группировка</p>
+            <select className="input text-xs" value={groupBy} onChange={(e) => setGroupBy(e.target.value as typeof groupBy)}>
+              <option value="none">Нет</option>
+              <option value="date">По дате</option>
+              <option value="priority">Приоритет</option>
+              <option value="sphere">По сфере</option>
+              <option value="project">По проекту</option>
+            </select>
+          </div>
+          <div>
+            <p className="font-semibold uppercase text-ink-muted mb-1">Сортировка</p>
+            <select className="input text-xs" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
+              <option value="priority">Приоритет</option>
+              <option value="date">Дата</option>
+            </select>
+          </div>
+        </div>
+      )}
+
+      <div className="border-t border-border pt-2 space-y-1">
+        <p className="font-semibold uppercase text-ink-muted">Приоритеты (P1–P5)</p>
+        {PRIORITIES.map((p) => {
+          const cnt = filtered.filter((t) => t.priority === p).length;
+          return (
+            <div key={p} className="flex justify-between font-mono">
+              <span>{p}</span>
+              <span>{cnt}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  return (
+    <Layout {...shell} sidebarContent={sidebar}>
+      <div className="flex items-center justify-between mb-3">
+        <h1 className="text-lg font-semibold">Трекер задач ({filtered.length})</h1>
+      </div>
+
+      {viewMode === 'list' && (
+        <div className="space-y-1.5">
+          {filtered.length === 0 && <p className="text-sm text-ink-muted">Задач по выбранным фильтрам нет.</p>}
+          {filtered.map((t) => {
+            const isOverdue = Boolean(t.planned_date && t.planned_date < today && ['ЗАПЛАНИРОВАННО', 'В ПРОЦЕССЕ'].includes(t.status));
+            const sp = spheres.find((s) => s.id === t.sphere_id);
+            const pr = projects.find((p) => p.id === t.project_id);
+            const hrs = hoursByTask[t.id] || 0;
+            return (
+              <div
+                key={t.id}
+                className={`border p-2.5 flex flex-wrap items-center gap-2 text-xs ${
+                  isOverdue ? 'border-red-600 bg-red-50/40' : 'border-border bg-white'
+                }`}
+              >
+                <input type="checkbox" checked={t.status === 'ВЫПОЛНЕНО'} onChange={() => quickComplete(t)} />
+                <span className={`font-medium flex-1 min-w-[180px] ${t.status === 'ВЫПОЛНЕНО' ? 'line-through text-ink-muted' : ''}`}>
+                  {t.title}
+                </span>
+                <span className="badge font-mono">{t.priority}</span>
+                {sp && <span className="badge">{sp.name}</span>}
+                {pr && <span className="badge">{pr.name}</span>}
+                {t.planned_date && (
+                  <span className="badge font-mono">
+                    {t.planned_date}{t.start_time ? ` ${t.start_time.slice(0, 5)}` : ''}
+                  </span>
+                )}
+                {hrs > 0 && <span className="badge font-mono">{hrs.toFixed(1)}ч</span>}
+                <div className="flex items-center gap-1">
+                  <button className="btn-ghost p-1" onClick={() => openEdit(t)} title="Редактировать"><Edit2 className="w-3.5 h-3.5" /></button>
+                  <button className="btn-ghost p-1" onClick={() => navigator.clipboard?.writeText(t.title)} title="Копировать"><Copy className="w-3.5 h-3.5" /></button>
+                  <button className="btn-ghost p-1" onClick={() => quickReschedule(t)} title="Перенести"><CalendarClock className="w-3.5 h-3.5" /></button>
+                  <button className="btn-ghost p-1" onClick={() => softDeleteLocal('task', t.id)} title="Удалить"><Trash2 className="w-3.5 h-3.5" /></button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {viewMode === 'week' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="card bg-surface-muted space-y-1 text-xs">
+            <p className="font-semibold">Статистика недели</p>
+            <p className="font-mono text-ink-muted">{weekDays[0]} — {weekDays[6]}</p>
+            <p>Запланировано: <b>{tasks.filter((t) => t.planned_date && weekDays.includes(t.planned_date)).length}</b></p>
+            <p>Выполнено: <b>{tasks.filter((t) => t.planned_date && weekDays.includes(t.planned_date) && t.status === 'ВЫПОЛНЕНО').length}</b></p>
+          </div>
+          {weekDays.map((dayStr) => {
+            const dayTasks = filtered.filter((t) => t.planned_date === dayStr);
+            return (
+              <div key={dayStr} className={`card space-y-2 ${dayStr === today ? 'border-ink border-2' : ''}`}>
+                <div className="flex justify-between text-xs font-mono border-b border-border pb-1">
+                  <span>{dayStr}</span>
+                  <span>{dayTasks.length}</span>
+                </div>
+                <div className="space-y-1">
+                  {dayTasks.map((t) => (
+                    <div key={t.id} onClick={() => openEdit(t)} className="text-xs p-1 border border-border cursor-pointer hover:bg-surface-muted truncate">
+                      [{t.priority}] {t.title}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {viewMode === 'month' && (
+        <div className="grid grid-cols-7 gap-1 text-xs">
+          {Array.from({ length: 31 }, (_, i) => {
+            const dStr = `${today.slice(0, 8)}${String(i + 1).padStart(2, '0')}`;
+            const dTasks = filtered.filter((t) => t.planned_date === dStr);
+            return (
+              <div key={dStr} className="border border-border p-1.5 min-h-[84px] bg-white">
+                <div className="font-mono text-[11px] text-ink-muted mb-1">{i + 1}</div>
+                {dTasks.slice(0, 3).map((t) => (
+                  <div key={t.id} onClick={() => openEdit(t)} className="truncate bg-surface-muted px-1 mb-0.5 cursor-pointer">
+                    {t.title}
+                  </div>
+                ))}
+                {dTasks.length > 3 && <div className="text-[10px] text-ink-muted">+ещё {dTasks.length - 3}</div>}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={saveTask} className="card w-full max-w-lg space-y-3">
+            <h2 className="text-base font-semibold">{editing ? 'Редактировать задачу' : 'Новая задача'}</h2>
+            <input className="input" required placeholder="Текст задачи" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+            <div className="grid grid-cols-2 gap-2">
+              <select className="input" value={form.sphere_id} onChange={(e) => setForm({ ...form, sphere_id: e.target.value, project_id: '' })}>
+                <option value="">Сфера жизни</option>
+                {spheres.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+              <select className="input" value={form.project_id} onChange={(e) => setForm({ ...form, project_id: e.target.value })}>
+                <option value="">Проект / Микросфера</option>
+                {filteredProjectsForForm.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.entity_kind === 'project' ? 'П' : 'М'})</option>)}
+              </select>
+            </div>
+            <div className="flex gap-1">
+              {PRIORITIES.map((p) => (
+                <button type="button" key={p} onClick={() => setForm({ ...form, priority: p })} className={form.priority === p ? 'btn-primary flex-1 text-xs' : 'btn-secondary flex-1 text-xs'}>
+                  {p}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <select className="input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as TaskStatus })}>
+                {TASK_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <input type="date" className="input" value={form.planned_date} onChange={(e) => setForm({ ...form, planned_date: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="text-[11px] text-ink-muted">Начало (GCal)</label>
+                <input type="time" className="input" value={form.start_time} onChange={(e) => setForm({ ...form, start_time: e.target.value })} />
+              </div>
+              <div>
+                <label className="text-[11px] text-ink-muted">Конец (GCal)</label>
+                <input type="time" className="input" value={form.end_time} onChange={(e) => setForm({ ...form, end_time: e.target.value })} />
+              </div>
+              <div>
+                <label className="text-[11px] text-ink-muted">Дедлайн</label>
+                <input type="date" className="input" value={form.deadline_date} onChange={(e) => setForm({ ...form, deadline_date: e.target.value })} />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" className="btn-secondary" onClick={() => setModalOpen(false)}>Отмена</button>
+              <button type="submit" className="btn-primary">Сохранить</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </Layout>
+  );
+};
