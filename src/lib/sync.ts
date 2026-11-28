@@ -1,7 +1,8 @@
 import { db, SYNCABLE_TABLES, newId } from './db';
 import { supabase } from './supabase';
 
-const LAST_SYNC_KEY = 'life_manager_last_sync_at';
+const LAST_SYNC_KEY = 'life_manager_sync_v3';
+let runningSync: Promise<void> | null = null;
 
 export async function ensureLocalSeedData(): Promise<void> {
   const spheresCount = await db.sphere_of_life.count();
@@ -117,40 +118,79 @@ export async function pushSyncQueue(): Promise<{ pushed: number; errors: number 
 }
 
 export async function pullFromSupabase(): Promise<void> {
-  if (!supabase || !navigator.onLine) return;
-  const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionData.session) return;
-
-  // Идемпотентно создаем стартовые сферы, 17 счетов и 5 метрик в Supabase при первом входе
-  await supabase.rpc('seed_initial_user_data');
-
-  const lastSync = localStorage.getItem(LAST_SYNC_KEY);
-  const nextSyncAt = new Date().toISOString();
-
+  const client = supabase;
+  if (!client || !navigator.onLine) return;
+  const { data: sessionData } = await client.auth.getSession();
+  const uid = sessionData.session?.user.id;
+  if (!uid) return;
+  const seed = await client.rpc('seed_initial_user_data');
+  if (seed.error) throw new Error('Не удалось проверить стартовые данные: '+seed.error.message);
+  const failures: string[] = [];
+  const dictionaries = new Map<string, Record<string, any>[]>();
   for (const tableName of SYNCABLE_TABLES) {
-    let query = supabase.from(tableName).select('*');
-    if (lastSync) {
-      query = query.gt('updated_at', lastSync);
+    const key = LAST_SYNC_KEY+':'+uid+':'+tableName;
+    const dictionary = tableName === 'sphere_of_life' || tableName === 'accounts' || tableName === 'game_metrics';
+    const last = dictionary ? null : localStorage.getItem(key);
+    const next = new Date().toISOString();
+    let cursor = '';
+    let failed = false;
+    const remoteRows: Record<string, any>[] = [];
+    while (true) {
+      let query = client.from(tableName).select('*').eq('user_id',uid).order('id',{ascending:true}).limit(500);
+      if (cursor) query = query.gt('id',cursor);
+      if (last) query = query.gte('updated_at',last);
+      const {data,error} = await query;
+      if(error || !data){failures.push(tableName+': '+(error?.message||'нет ответа'));failed=true;break;}
+      if(!data.length)break;
+      const tbl=db.table(tableName);
+      await db.transaction('rw',tbl,db.sync_queue,async()=>{
+        const pending=new Set((await db.sync_queue.where('table_name').equals(tableName).toArray()).map(x=>x.record_id));
+        for(const row of data){
+          if(pending.has(row.id))continue;
+          const local=await tbl.get(row.id);
+          if(!local||Date.parse(row.updated_at)>=Date.parse(local.updated_at))await tbl.put(row);
+        }
+      });
+      if(dictionary)remoteRows.push(...data);
+      cursor=data[data.length-1].id;
     }
-    const { data, error } = await query;
-    if (error || !data || data.length === 0) continue;
-
-    const localTbl = db.table(tableName);
-    for (const remoteRow of data) {
-      const localRow = await localTbl.get(remoteRow.id);
-      // Last-Write-Wins по updated_at
-      if (!localRow || new Date(remoteRow.updated_at) >= new Date(localRow.updated_at)) {
-        await localTbl.put(remoteRow);
-      }
+    if(!failed){
+      localStorage.setItem(key,next);
+      if(dictionary)dictionaries.set(tableName,remoteRows);
     }
   }
-
-  localStorage.setItem(LAST_SYNC_KEY, nextSyncAt);
+  // Remove only unmodified, unreferenced local seed copies, never server rows.
+  // Keep ambiguous or referenced entries for a separate reconciliation.
+  if(!failures.length && dictionaries.size===3){
+    await db.transaction('rw', [...SYNCABLE_TABLES.map(t=>db.table(t)),db.sync_queue],async()=>{
+      const references=new Set<string>();
+      const queue=await db.sync_queue.toArray();
+      for(const q of queue){references.add(q.record_id);for(const value of Object.values(q.payload))if(typeof value==='string')references.add(value);}
+      for(const name of SYNCABLE_TABLES){
+        for(const row of await db.table(name).toArray()){
+          for(const [field,value] of Object.entries(row))if(field!=='id'&&typeof value==='string')references.add(value);
+        }
+      }
+      for(const [name,remote] of dictionaries){
+        const tbl=db.table(name);
+        const ids=new Set(remote.map(r=>r.id));
+        const remoteKey=(r:Record<string,any>)=>name==='game_metrics'?r.code:name==='accounts'?r.name+'|'+r.currency:r.name;
+        const keys=new Set(remote.filter(r=>!r.is_deleted).map(remoteKey));
+        const candidates=(await tbl.toArray()).filter(r=>!ids.has(r.id)&&!r.user_id&&!r.is_deleted&&r.created_at===r.updated_at&&!references.has(r.id)&&keys.has(remoteKey(r))&&(name!=='accounts'||Number(r.balance)===0));
+        if(candidates.length)await tbl.bulkDelete(candidates.map(r=>r.id));
+      }
+    });
+  }
+  if(failures.length)throw new Error('Не все таблицы синхронизированы: '+failures.join('; '));
 }
 
-export async function fullSync(): Promise<void> {
-  await pushSyncQueue();
-  await pullFromSupabase();
+export function fullSync(): Promise<void> {
+  if(!runningSync)runningSync=(async()=>{
+    const pushed=await pushSyncQueue();
+    await pullFromSupabase();
+    if(pushed.errors)throw new Error('Не отправлено записей: '+pushed.errors+'. Они сохранены в очереди.');
+  })().finally(()=>{runningSync=null;});
+  return runningSync;
 }
 
 export function subscribeTimerRealtime(): () => void {
