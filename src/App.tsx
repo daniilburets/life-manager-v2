@@ -26,13 +26,15 @@ export const App: React.FC = () => {
     setSyncing(true);
     try {
       await fullSync();
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : 'Ошибка синхронизации');
     } finally {
       setSyncing(false);
     }
   }, [localOnly]);
 
   useEffect(() => {
-    ensureLocalSeedData();
     if (!supabase) {
       setSessionReady(true);
       return;
@@ -64,7 +66,7 @@ export const App: React.FC = () => {
   }
 
   if (!authenticated && !localOnly) {
-    return <AuthGate onLocalMode={() => setLocalOnly(true)} />;
+    return <AuthGate onLocalMode={() => { void ensureLocalSeedData().then(() => setLocalOnly(true)).catch(error => alert(String(error))); }} />;
   }
 
   const shell: ShellProps = {
