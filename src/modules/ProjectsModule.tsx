@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Plus, Award, Flame, Edit2 } from 'lucide-react';
+import { Plus, Award, Flame, Edit2, Gift, Trash2 } from 'lucide-react';
 import { Layout } from '../components/Layout';
-import { db, upsertLocal, adjustGameMetric } from '../lib/db';
+import { db, upsertLocal, adjustGameMetric, softDeleteLocal } from '../lib/db';
 import { Project, ProjectEntityKind, ProjectStatus, Task, TaskPriority, TaskStatus, PRIORITIES, TASK_STATUSES, todayISO } from '../types/models';
 import type { ShellProps } from '../types/shell';
 
@@ -10,6 +10,11 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
   const isProject = kind === 'project';
   const [viewMode, setViewMode] = useState<'cards' | 'list' | 'gantt' | 'graveyard'>('cards');
   const [sphereFilter, setSphereFilter] = useState('');
+  const [reward, setReward] = useState<{project: Project; title: string; url: string} | null>(null);
+  const [tableFilters, setTableFilters] = useState<Record<string,string>>({});
+  const [tableSort, setTableSort] = useState({key:'name', desc:false});
+  const [ganttScale, setGanttScale] = useState(1);
+  const [ganttDate, setGanttDate] = useState(() => new Date());
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Project | null>(null);
   const [taskDraft, setTaskDraft] = useState<{ original: Task | null; title: string; priority: TaskPriority; status: TaskStatus; planned_date: string; deadline_date: string; start_time: string; end_time: string } | null>(null);
@@ -43,6 +48,46 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
     if (viewMode === 'graveyard') return p.status === 'cancelled';
     return p.status !== 'cancelled';
   });
+
+  function progress(id: string) {
+    const linked = tasks.filter(t => t.project_id === id);
+    const done = linked.filter(t => t.status === 'ВЫПОЛНЕНО').length;
+    return {done,total:linked.length,pct:linked.length ? Math.round(done/linked.length*100):0};
+  }
+  function renderProgress(id: string) {
+    const {done,total,pct}=progress(id);
+    return <div className="space-y-1"><div className="flex justify-between text-xs"><span>Задачи: {done}/{total}</span><span>{pct}%</span></div><div role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="h-2.5 bg-surface-muted border border-border"><div className="h-full bg-ink" style={{width:pct+'%'}}/></div></div>;
+  }
+  async function removeProject(p: Project) {
+    if (confirm('Удалить проект «'+p.name+'»? Задачи, время и финансовые записи сохранятся.')) await softDeleteLocal('projects',p.id);
+  }
+  async function saveReward(e: React.FormEvent) {
+    e.preventDefault();
+    if(!reward || saving) return;
+    setSaving(true);
+    try {
+      const current=await db.projects.get(reward.project.id);
+      if(!current || current.is_deleted) throw new Error('Проект не найден');
+      await upsertLocal('projects',{...current,virtual_reward_title:reward.title.trim()||null,virtual_reward_image_url:reward.url.trim()||null});
+      setReward(null);
+    } catch(e) { alert(e instanceof Error?e.message:'Ошибка сохранения'); } finally {setSaving(false);}
+  }
+  function actions(p:Project) {
+    return <div className="flex gap-1"><button className="btn-ghost p-1" title="Редактировать" onClick={()=>openEdit(p)}><Edit2 size={14}/></button><button className="btn-ghost p-1" title="Виртуальная награда" onClick={()=>setReward({project:p,title:p.virtual_reward_title||'',url:p.virtual_reward_image_url||''})}><Gift size={14}/></button><button className="btn-ghost p-1" title="Удалить проект" onClick={()=>removeProject(p)}><Trash2 size={14}/></button></div>;
+  }
+  const columns: {key:string;label:string;value:(p:Project)=>string|number}[]=[
+    {key:'name',label:'Проект',value:p=>p.name},{key:'sphere',label:'Сфера',value:p=>spheres.find(s=>s.id===p.sphere_id)?.name||''},
+    {key:'status',label:'Статус',value:p=>p.status},{key:'start',label:'Начало',value:p=>p.start_date||''},{key:'deadline',label:'Дедлайн',value:p=>p.deadline_date||''},
+    {key:'progress',label:'Прогресс (%)',value:p=>progress(p.id).pct},{key:'hours',label:'Часы (факт)',value:p=>Math.round(timeLogs.filter(l=>l.project_id===p.id).reduce((a,b)=>a+(b.duration_sec||0),0)/36)/100},
+    {key:'budgetHours',label:'План часов',value:p=>p.planned_budget_hours??''},{key:'budgetMoney',label:'Бюджет ₽',value:p=>p.planned_budget_money??''},{key:'xp',label:'XP',value:p=>p.reward_xp},{key:'sapphires',label:'Сапфиры',value:p=>p.reward_sapphires},{key:'reward',label:'Виртуальная награда',value:p=>p.virtual_reward_title||''}
+  ];
+  const tableRows=filtered.filter(p=>columns.every(c=>String(c.value(p)).toLowerCase().includes((tableFilters[c.key]||'').toLowerCase()))).sort((a,b)=>{
+    const c=columns.find(c=>c.key===tableSort.key)!;const x=c.value(a),y=c.value(b);return (tableSort.desc?-1:1)*(typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y),'ru',{numeric:true}));
+  });
+  const ganttStart=new Date(Date.UTC(ganttDate.getFullYear(),ganttScale===1?ganttDate.getMonth():0,1));
+  const ganttEnd=new Date(Date.UTC(ganttStart.getUTCFullYear(),ganttStart.getUTCMonth()+ganttScale,1));
+  const ganttTicks=Array.from({length:ganttScale===1?new Date(Date.UTC(ganttStart.getUTCFullYear(),ganttStart.getUTCMonth()+1,0)).getUTCDate():ganttScale===12?12:5},(_,i)=>ganttScale===1?new Date(ganttStart.getTime()+i*86400000):new Date(Date.UTC(ganttStart.getUTCFullYear(),ganttStart.getUTCMonth()+i*(ganttScale===12?1:12),1)));
+  const ganttPercent=(d:number)=>100*(d-ganttStart.getTime())/(ganttEnd.getTime()-ganttStart.getTime());
 
   function openNew() {
     setEditing(null);
@@ -137,7 +182,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
           {(
             [
               ['cards', 'Карточки'],
-              ['list', 'Список'],
+              ['list', 'Таблица'],
               ['gantt', 'Диаграмма Ганта'],
               ['graveyard', 'Кладбище проектов'],
             ] as const
@@ -198,39 +243,13 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
             );
           })}
         </div>
+      ) : viewMode === 'list' ? (
+        <div className="card overflow-x-auto"><table className="w-full text-xs border-collapse"><thead><tr>{columns.map(c=><th key={c.key} className="p-2 text-left"><button onClick={()=>setTableSort({key:c.key,desc:tableSort.key===c.key?!tableSort.desc:false})}>{c.label} {tableSort.key===c.key?(tableSort.desc?'↓':'↑'): '↕'}</button><input className="input min-w-[90px] mt-1" aria-label={'Фильтр '+c.label} placeholder="Фильтр" value={tableFilters[c.key]||''} onChange={e=>setTableFilters({...tableFilters,[c.key]:e.target.value})}/></th>)}<th>Действия</th></tr></thead><tbody>{tableRows.map(p=><tr key={p.id} className="border-t border-border">{columns.map(c=><td key={c.key} className="p-2">{c.key==='name'?<button className="text-left hover:underline" onClick={()=>openEdit(p)}>{p.name}</button>:c.value(p)}</td>)}<td>{actions(p)}</td></tr>)}</tbody></table></div>
       ) : viewMode === 'gantt' ? (
-        <div className="card overflow-x-auto">
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-ink text-left">
-                <th className="py-1.5 pr-3">Проект</th>
-                <th className="py-1.5 pr-3">Начало</th>
-                <th className="py-1.5 pr-3">Дедлайн</th>
-                <th className="py-1.5">Прогресс задач</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((p) => {
-                const pTasks = tasks.filter((t) => t.project_id === p.id);
-                const pct = pTasks.length ? Math.round((pTasks.filter((t) => t.status === 'ВЫПОЛНЕНО').length / pTasks.length) * 100) : 0;
-                return (
-                  <tr key={p.id} className="border-b border-border">
-                    <td className="py-2 pr-3 font-medium"><button type="button" className="text-left hover:underline" onClick={() => openEdit(p)}>{p.name}</button></td>
-                    <td className="py-2 pr-3 font-mono">{p.start_date || '—'}</td>
-                    <td className="py-2 pr-3 font-mono">{p.deadline_date || '—'}</td>
-                    <td className="py-2 w-1/2">
-                      <div className="flex items-center gap-2">
-                        <div className="flex-1 h-3 bg-surface-muted border border-border">
-                          <div className="h-full bg-ink" style={{ width: `${pct}%` }} />
-                        </div>
-                        <span className="font-mono w-9 text-right">{pct}%</span>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="card space-y-3 overflow-x-auto">
+          <div className="flex flex-wrap gap-2 items-center"><button className="btn-secondary" onClick={()=>setGanttDate(new Date(ganttStart.getUTCFullYear(),ganttStart.getUTCMonth()-ganttScale,1))}>←</button><b>{ganttStart.toISOString().slice(0,10)} — {new Date(ganttEnd.getTime()-86400000).toISOString().slice(0,10)}</b><button className="btn-secondary" onClick={()=>setGanttDate(new Date(ganttStart.getUTCFullYear(),ganttStart.getUTCMonth()+ganttScale,1))}>→</button><button className="btn-secondary" onClick={()=>setGanttDate(new Date())}>Сегодня</button>{[[1,'Месяц'],[12,'Год'],[60,'5 лет']].map(([n,label])=><button key={n} className={ganttScale===n?'btn-primary':'btn-secondary'} onClick={()=>setGanttScale(Number(n))}>{label}</button>)}</div>
+          <div className="min-w-[760px] text-xs"><div className="flex"><div className="w-48 shrink-0">Проект</div><div className="relative flex-1 h-8 border border-border">{ganttTicks.map(d=><span key={d.toISOString()} className="absolute text-[10px]" style={{left:ganttPercent(d.getTime())+'%'}}>{ganttScale===1?d.getUTCDate():ganttScale===12?d.toLocaleDateString('ru-RU',{month:'short',timeZone:'UTC'}):d.getUTCFullYear()}</span>)}</div></div>
+          {filtered.map(p=>{const start=Date.parse(p.start_date||''),end=Date.parse(p.deadline_date||'')+86400000;const left=Math.max(0,ganttPercent(start)),right=Math.min(100,ganttPercent(end));return <div className="flex border-b border-border" key={p.id}><button className="w-48 shrink-0 text-left p-2 truncate" onClick={()=>openEdit(p)}>{p.name}</button><div className="relative flex-1 h-10">{ganttTicks.map(d=><div key={d.toISOString()} className="absolute h-full border-l border-border" style={{left:ganttPercent(d.getTime())+'%'}}/>)}{Number.isFinite(left)&&Number.isFinite(right)&&right>left?<button title={p.name+' '+p.start_date+' — '+p.deadline_date} onClick={()=>openEdit(p)} className="absolute top-2 h-6 rounded overflow-hidden text-white text-left px-1" style={{left:left+'%',width:(right-left)+'%',backgroundColor:p.color_hex||'#222222'}}>{progress(p.id).pct}%</button>:(!p.start_date||!p.deadline_date)&&<span className="absolute top-2 text-ink-muted">Нет дат</span>}</div></div>})}</div>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -249,8 +268,10 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
                     <h2 className="text-sm font-semibold">{p.name}</h2>
                     <p className="text-ink-muted">{spheres.find((s) => s.id === p.sphere_id)?.name}</p>
                   </div>
-                  <div className="flex items-center gap-1"><span className="badge font-mono">{p.status}</span><button type="button" className="btn-ghost p-1" title="Редактировать проект" aria-label="Редактировать проект" onClick={() => openEdit(p)}><Edit2 className="w-3.5 h-3.5" /></button></div>
+                  <div><span className="badge font-mono">{p.status}</span>{actions(p)}</div>
                 </div>
+                {renderProgress(p.id)}
+                {p.virtual_reward_title && <p className="text-xs">Награда: {p.virtual_reward_title}</p>}
                 {decaying && (
                   <p className="text-red-700 flex items-center gap-1 font-medium">
                     <Flame className="w-3.5 h-3.5" /> Остывание: {daysIdle} дн. без активности
@@ -325,6 +346,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
               <h3 className="font-semibold text-sm">Задачи ({tasks.filter(t => t.project_id === editing.id).length})</h3>
               <button type="button" disabled={saving || !!taskDraft} className="btn-secondary" onClick={() => openTask()}><Plus className="w-3.5 h-3.5" /> Новая задача</button>
             </div>
+            {renderProgress(editing.id)}
             {taskDraft && <div className="border border-border p-3 space-y-2">
               <h4 className="font-semibold">{taskDraft.original ? 'Редактировать задачу' : 'Новая задача'}</h4>
               <input className="input" placeholder="Название задачи" value={taskDraft.title} onChange={e => setTaskDraft({...taskDraft,title:e.target.value})}/>
@@ -352,12 +374,13 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
         </div>
       )}
 
+      {reward && <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"><form onSubmit={saveReward} className="card max-w-md w-full space-y-3"><h2 className="font-semibold">Виртуальная награда: {reward.project.name}</h2><label>Название<input className="input" value={reward.title} onChange={e=>setReward({...reward,title:e.target.value})}/></label><label>URL изображения<input type="url" className="input" value={reward.url} onChange={e=>setReward({...reward,url:e.target.value})}/></label><div className="flex justify-end gap-2"><button type="button" disabled={saving} className="btn-secondary" onClick={()=>setReward(null)}>Отмена</button><button disabled={saving} className="btn-primary">Сохранить</button></div></form></div>}
       {congrats && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="card max-w-sm w-full text-center space-y-3">
             <Award className="w-10 h-10 mx-auto" />
             <h2 className="text-base font-semibold">Проект завершен!</h2>
-            <p className="text-sm">{congrats.name}</p>
+            <p className="text-sm">{congrats.name}</p>{congrats.virtual_reward_title && <p>{congrats.virtual_reward_title}</p>}{congrats.virtual_reward_image_url && <img className="max-h-48 mx-auto object-contain" alt={congrats.virtual_reward_title||"Виртуальная награда"} src={congrats.virtual_reward_image_url}/>}
             <p className="font-mono text-sm">Начислено: +{congrats.reward_xp} XP · +{congrats.reward_sapphires} 💎</p>
             <button className="btn-primary w-full" onClick={() => setCongrats(null)}>Отлично</button>
           </div>

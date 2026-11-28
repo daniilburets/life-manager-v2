@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Receipt as ReceiptIcon } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal } from '../lib/db';
-import { Account, ReceiptItem } from '../types/models';
+import { Account, ReceiptItem, Transaction } from '../types/models';
 import type { ShellProps } from '../types/shell';
 
 interface SmartLine {
@@ -16,6 +16,8 @@ interface SmartLine {
 
 export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const [view, setView] = useState<'accounts' | 'journal' | 'receipts'>('accounts');
+  const [journalFilters,setJournalFilters]=useState<Record<string,string>>({});
+  const [journalSort,setJournalSort]=useState({key:'date',desc:true});
   const [txOpen, setTxOpen] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
 
@@ -23,6 +25,23 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const transactions = useLiveQuery(() => db.transactions.filter((t) => !t.is_deleted).reverse().sortBy('occurred_at'), [], []);
   const receipts = useLiveQuery(() => db.receipts.filter((r) => !r.is_deleted).reverse().sortBy('purchased_at'), [], []);
 
+  const projects = useLiveQuery(() => db.projects.toArray(), [], []);
+  const journalAccounts = useLiveQuery(() => db.accounts.toArray(), [], []);
+  const accountName=(id?:string|null)=>id?(journalAccounts.find(a=>a.id===id)?.name||'Неизвестный счёт'):'';
+  const journalColumns:{key:string;label:string;value:(t:Transaction)=>string|number;display?:(t:Transaction)=>string}[]=[
+    {key:'date',label:'Дата',value:t=>t.occurred_at,display:t=>new Date(t.occurred_at).toLocaleString('ru-RU')},
+    {key:'title',label:'Операция',value:t=>t.title},
+    {key:'type',label:'Тип',value:t=>({income:'Доход',expense:'Расход',transfer:'Перевод',currency_exchange:'Обмен валют'}[t.tx_type]||t.tx_type)},
+    {key:'category',label:'Категория',value:t=>t.category||''},
+    {key:'project',label:'Проект',value:t=>projects.find(p=>p.id===t.project_id)?.name||''},
+    {key:'from',label:'Счёт списания',value:t=>accountName(t.from_account_id)},
+    {key:'to',label:'Счёт зачисления',value:t=>accountName(t.to_account_id)},
+    {key:'amount',label:'Сумма',value:t=>Number(t.amount),display:t=>Number(t.amount).toLocaleString('ru-RU')},
+    {key:'currency',label:'Валюта',value:t=>t.currency}
+  ];
+  const journalRows=transactions.filter(t=>journalColumns.every(c=>[String(c.value(t)),c.display?.(t)||''].some(v=>v.toLowerCase().includes((journalFilters[c.key]||'').toLowerCase())))).sort((a,b)=>{
+    const c=journalColumns.find(c=>c.key===journalSort.key)!;const x=c.value(a),y=c.value(b);return (journalSort.desc?-1:1)*(typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y),'ru',{numeric:true}));
+  });
   const totalRub = accounts.reduce((acc, a) => acc + Number(a.balance) * Number(a.fx_rate_to_rub || 1), 0);
 
   // Одиночная операция
@@ -180,27 +199,11 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
       )}
 
       {view === 'journal' && (
-        <div className="card overflow-x-auto">
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-ink text-left">
-                <th className="py-1.5">Дата</th>
-                <th className="py-1.5">Операция</th>
-                <th className="py-1.5">Тип</th>
-                <th className="py-1.5 text-right">Сумма</th>
-              </tr>
-            </thead>
-            <tbody>
-              {transactions.map((t) => (
-                <tr key={t.id} className="border-b border-border">
-                  <td className="py-1.5 font-mono">{t.occurred_at.slice(0, 10)}</td>
-                  <td className="py-1.5 font-medium">{t.title}</td>
-                  <td className="py-1.5"><span className="badge">{t.tx_type}</span></td>
-                  <td className="py-1.5 font-mono text-right">{Number(t.amount).toLocaleString('ru-RU')} {t.currency}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="card overflow-x-auto space-y-2">
+          <div className="flex justify-between items-center text-xs"><span>Операций: {journalRows.length} из {transactions.length}</span><button className="btn-secondary" onClick={()=>setJournalFilters({})}>Сбросить фильтры</button></div>
+          <table className="w-full text-xs border-collapse"><thead><tr className="border-b border-ink">{journalColumns.map(c=><th key={c.key} className="p-2 text-left"><button onClick={()=>setJournalSort({key:c.key,desc:journalSort.key===c.key?!journalSort.desc:false})}>{c.label} {journalSort.key===c.key?(journalSort.desc?'↓':'↑'):'↕'}</button><input className="input min-w-[100px] mt-1" aria-label={'Фильтр '+c.label} placeholder="Фильтр" value={journalFilters[c.key]||''} onChange={e=>setJournalFilters({...journalFilters,[c.key]:e.target.value})}/></th>)}</tr></thead>
+          <tbody>{journalRows.map(t=><tr key={t.id} className="border-b border-border">{journalColumns.map(c=><td key={c.key} className="p-2">{c.display?c.display(t):c.value(t)||'—'}</td>)}</tr>)}</tbody></table>
+          {journalRows.length===0 && <p className="text-ink-muted">Нет операций по выбранным фильтрам.</p>}
         </div>
       )}
 
