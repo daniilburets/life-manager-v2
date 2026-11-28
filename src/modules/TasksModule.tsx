@@ -35,7 +35,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const tasks = useLiveQuery(() => db.task.filter((t) => !t.is_deleted).toArray(), [], []);
   const spheres = useLiveQuery(() => db.sphere_of_life.filter((s) => !s.is_deleted).sortBy('sort_order'), [], []);
   const projects = useLiveQuery(() => db.projects.filter((p) => !p.is_deleted).toArray(), [], []);
-  const timeLogs = useLiveQuery(() => db.accounting_time.filter((t) => !t.is_deleted && Boolean(t.task_id).toArray(), [], []);
+  const timeLogs = useLiveQuery(() => db.accounting_time.filter((t) => !t.is_deleted && Boolean(t.task_id)).toArray(), [], []);
 
   const hoursByTask = useMemo(() => {
     const map: Record<string, number> = {};
