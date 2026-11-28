@@ -17,6 +17,9 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const [projectFilter, setProjectFilter] = useState('');
   const [groupBy, setGroupBy] = useState<'none' | 'date' | 'project' | 'sphere' | 'priority'>('none');
   const [sortBy, setSortBy] = useState<'priority' | 'date'>('priority');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+  const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Task | null>(null);
 
@@ -68,10 +71,12 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
         }
       })
       .sort((a, b) => {
-        if (sortBy === 'priority') return a.priority.localeCompare(b.priority);
-        return (a.planned_date || '9999').localeCompare(b.planned_date || '9999');
+        const dir = sortDirection === 'asc' ? 1 : -1;
+        if (sortBy === 'priority') return dir * a.priority.localeCompare(b.priority);
+        if (!a.planned_date || !b.planned_date) return Number(!a.planned_date) - Number(!b.planned_date);
+        return dir * a.planned_date.localeCompare(b.planned_date);
       });
-  }, [tasks, sphereFilter, projectFilter, statusPreset, sortBy]);
+  }, [tasks, sphereFilter, projectFilter, statusPreset, sortBy, sortDirection]);
 
   function openNew() {
     setEditing(null);
@@ -81,7 +86,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
       project_id: '',
       priority: 'P3',
       status: 'ЗАПЛАНИРОВАННО',
-      planned_date: today,
+      planned_date: selectedDay || today,
       start_time: '',
       end_time: '',
       deadline_date: '',
@@ -153,6 +158,57 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
     ? projects.filter((p) => p.sphere_id === form.sphere_id)
     : projects;
 
+  const grouped = useMemo(() => {
+    const groups = new Map<string, Task[]>();
+    for (const t of filtered) {
+      const key = groupBy === 'date' ? t.planned_date || '' : groupBy === 'priority' ? t.priority : groupBy === 'sphere' ? t.sphere_id || '' : groupBy === 'project' ? t.project_id || '' : 'all';
+      const items = groups.get(key) || [];
+      items.push(t);
+      groups.set(key, items);
+    }
+    return Array.from(groups.entries());
+  }, [filtered, groupBy]);
+  function groupLabel(key: string) {
+    if (groupBy === 'sphere') return spheres.find(s => s.id === key)?.name || 'Без сферы';
+    if (groupBy === 'project') return projects.find(p => p.id === key)?.name || 'Без проекта';
+    return key || 'Без даты';
+  }
+  function renderTask(t: Task) {
+            const isOverdue = Boolean(t.planned_date && t.planned_date < today && ['ЗАПЛАНИРОВАННО', 'В ПРОЦЕССЕ'].includes(t.status));
+            const sp = spheres.find((s) => s.id === t.sphere_id);
+            const pr = projects.find((p) => p.id === t.project_id);
+            const hrs = hoursByTask[t.id] || 0;
+            return (
+              <div
+                key={t.id}
+                className={`border p-2.5 flex flex-wrap items-center gap-2 text-xs ${
+                  isOverdue ? 'border-red-600 bg-red-50/40' : 'border-border bg-white'
+                }`}
+              >
+                <input type="checkbox" checked={t.status === 'ВЫПОЛНЕНО'} onChange={() => quickComplete(t)} />
+                <span className={`font-medium flex-1 min-w-[180px] ${t.status === 'ВЫПОЛНЕНО' ? 'line-through text-ink-muted' : ''}`}>
+                  {t.title}
+                </span>
+                <span className="badge font-mono">{t.priority}</span>
+                {sp && <span className="badge">{sp.name}</span>}
+                {pr && <span className="badge">{pr.name}</span>}
+                {t.planned_date && (
+                  <span className="badge font-mono">
+                    {t.planned_date}{t.start_time ? ` ${t.start_time.slice(0, 5)}` : ''}
+                  </span>
+                )}
+                {hrs > 0 && <span className="badge font-mono">{hrs.toFixed(1)}ч</span>}
+                <div className="flex items-center gap-1">
+                  <button className="btn-ghost p-1" onClick={() => openEdit(t)} title="Редактировать"><Edit2 className="w-3.5 h-3.5" /></button>
+                  <button className="btn-ghost p-1" onClick={() => navigator.clipboard?.writeText(t.title)} title="Копировать"><Copy className="w-3.5 h-3.5" /></button>
+                  <button className="btn-ghost p-1" onClick={() => quickReschedule(t)} title="Перенести"><CalendarClock className="w-3.5 h-3.5" /></button>
+                  <button className="btn-ghost p-1" onClick={() => softDeleteLocal('task', t.id)} title="Удалить"><Trash2 className="w-3.5 h-3.5" /></button>
+                </div>
+              </div>
+            );
+
+  }
+
   const sidebar = (
     <div className="space-y-3 text-xs">
       <button className="btn-primary w-full" onClick={openNew}>
@@ -221,6 +277,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
               <option value="priority">Приоритет</option>
               <option value="date">Дата</option>
             </select>
+            <div className="flex gap-1 mt-1"><button type="button" aria-pressed={sortDirection === 'asc'} className={sortDirection === 'asc' ? 'btn-primary flex-1' : 'btn-secondary flex-1'} onClick={() => setSortDirection('asc')} title="По возрастанию">↑</button><button type="button" aria-pressed={sortDirection === 'desc'} className={sortDirection === 'desc' ? 'btn-primary flex-1' : 'btn-secondary flex-1'} onClick={() => setSortDirection('desc')} title="По убыванию">↓</button></div>
           </div>
         </div>
       )}
@@ -249,40 +306,10 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
       {viewMode === 'list' && (
         <div className="space-y-1.5">
           {filtered.length === 0 && <p className="text-sm text-ink-muted">Задач по выбранным фильтрам нет.</p>}
-          {filtered.map((t) => {
-            const isOverdue = Boolean(t.planned_date && t.planned_date < today && ['ЗАПЛАНИРОВАННО', 'В ПРОЦЕССЕ'].includes(t.status));
-            const sp = spheres.find((s) => s.id === t.sphere_id);
-            const pr = projects.find((p) => p.id === t.project_id);
-            const hrs = hoursByTask[t.id] || 0;
-            return (
-              <div
-                key={t.id}
-                className={`border p-2.5 flex flex-wrap items-center gap-2 text-xs ${
-                  isOverdue ? 'border-red-600 bg-red-50/40' : 'border-border bg-white'
-                }`}
-              >
-                <input type="checkbox" checked={t.status === 'ВЫПОЛНЕНО'} onChange={() => quickComplete(t)} />
-                <span className={`font-medium flex-1 min-w-[180px] ${t.status === 'ВЫПОЛНЕНО' ? 'line-through text-ink-muted' : ''}`}>
-                  {t.title}
-                </span>
-                <span className="badge font-mono">{t.priority}</span>
-                {sp && <span className="badge">{sp.name}</span>}
-                {pr && <span className="badge">{pr.name}</span>}
-                {t.planned_date && (
-                  <span className="badge font-mono">
-                    {t.planned_date}{t.start_time ? ` ${t.start_time.slice(0, 5)}` : ''}
-                  </span>
-                )}
-                {hrs > 0 && <span className="badge font-mono">{hrs.toFixed(1)}ч</span>}
-                <div className="flex items-center gap-1">
-                  <button className="btn-ghost p-1" onClick={() => openEdit(t)} title="Редактировать"><Edit2 className="w-3.5 h-3.5" /></button>
-                  <button className="btn-ghost p-1" onClick={() => navigator.clipboard?.writeText(t.title)} title="Копировать"><Copy className="w-3.5 h-3.5" /></button>
-                  <button className="btn-ghost p-1" onClick={() => quickReschedule(t)} title="Перенести"><CalendarClock className="w-3.5 h-3.5" /></button>
-                  <button className="btn-ghost p-1" onClick={() => softDeleteLocal('task', t.id)} title="Удалить"><Trash2 className="w-3.5 h-3.5" /></button>
-                </div>
-              </div>
-            );
-          })}
+          {grouped.map(([key, items]) => <section key={key} className="space-y-1.5">
+            {groupBy !== 'none' && <h2 className="font-semibold text-sm border-b border-border py-2">{groupLabel(key)} ({items.length})</h2>}
+            {items.map(renderTask)}
+          </section>)}
         </div>
       )}
 
@@ -316,25 +343,41 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
       )}
 
       {viewMode === 'month' && (
-        <div className="grid grid-cols-7 gap-1 text-xs">
-          {Array.from({ length: 31 }, (_, i) => {
-            const dStr = `${today.slice(0, 8)}${String(i + 1).padStart(2, '0')}`;
-            const dTasks = filtered.filter((t) => t.planned_date === dStr);
-            return (
-              <div key={dStr} className="border border-border p-1.5 min-h-[84px] bg-white">
-                <div className="font-mono text-[11px] text-ink-muted mb-1">{i + 1}</div>
-                {dTasks.slice(0, 3).map((t) => (
-                  <div key={t.id} onClick={() => openEdit(t)} className="truncate bg-surface-muted px-1 mb-0.5 cursor-pointer">
-                    {t.title}
-                  </div>
-                ))}
-                {dTasks.length > 3 && <div className="text-[10px] text-ink-muted">+ещё {dTasks.length - 3}</div>}
-              </div>
-            );
-          })}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <button className="btn-secondary" onClick={() => setMonth(m => new Date(m.getFullYear(), m.getMonth()-1, 1))} aria-label="Предыдущий месяц">←</button>
+            <h2 className="font-semibold capitalize">{month.toLocaleDateString('ru-RU', {month:'long',year:'numeric'})}</h2>
+            <button className="btn-secondary" onClick={() => setMonth(new Date(new Date().getFullYear(),new Date().getMonth(),1))}>Сегодня</button>
+            <button className="btn-secondary" onClick={() => setMonth(m => new Date(m.getFullYear(), m.getMonth()+1, 1))} aria-label="Следующий месяц">→</button>
+          </div>
+          <div className="grid grid-cols-7 gap-1 text-xs">
+            {['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d => <div key={d} className="text-center font-semibold">{d}</div>)}
+            {Array.from({length:(month.getDay()+6)%7},(_,i)=><div key={'empty'+i}/>)}
+            {Array.from({length:new Date(month.getFullYear(),month.getMonth()+1,0).getDate()},(_,i)=>{
+              const dStr = String(month.getFullYear())+'-'+String(month.getMonth()+1).padStart(2,'0')+'-'+String(i+1).padStart(2,'0');
+              const dTasks = filtered.filter(t=>t.planned_date===dStr);
+              return <button type="button" key={dStr} onClick={()=>setSelectedDay(dStr)} className={'min-w-0 text-left border p-1.5 min-h-[84px] bg-white hover:bg-surface-muted '+(dStr===today?'border-ink border-2':'border-border')}>
+                <div className="font-mono text-[11px] text-ink-muted mb-1">{i+1}</div>
+                {dTasks.slice(0,3).map(t=><div key={t.id} className="truncate bg-surface-muted px-1 mb-0.5">{t.title}</div>)}
+                {dTasks.length>3 && <div className="text-[10px] text-ink-muted">+ещё {dTasks.length-3}</div>}
+              </button>;
+            })}
+          </div>
         </div>
       )}
-
+      {selectedDay && !modalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <section role="dialog" aria-modal="true" className="card w-full max-w-4xl max-h-[90vh] overflow-y-auto space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-semibold">Задачи на {selectedDay}</h2>
+              <button className="btn-primary" onClick={openNew}><Plus className="w-3.5 h-3.5"/> Новая задача</button>
+              <button className="btn-secondary" onClick={()=>setSelectedDay(null)}>Закрыть</button>
+            </div>
+            {filtered.filter(t=>t.planned_date===selectedDay).map(renderTask)}
+            {!filtered.some(t=>t.planned_date===selectedDay) && <p className="text-ink-muted">Нет задач по выбранным фильтрам.</p>}
+          </section>
+        </div>
+      )}
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form onSubmit={saveTask} className="card w-full max-w-lg space-y-3">
