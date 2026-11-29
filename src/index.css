@@ -145,3 +145,20 @@ input[type=range]{accent-color:#1766a6}
 @media(max-width:1199px){.lm-content-layout{flex-wrap:wrap}.lm-main{flex-basis:100%}.lm-tools-panel{position:relative;top:auto;order:-1;max-height:none;flex:1 1 100%}.lm-tools-panel>div:not(.lm-tools-heading){max-width:100%}}
 @media(max-width:767px){.lm-workspace{margin-left:0}.lm-header{padding:12px 14px}.lm-header-main{gap:8px}.lm-header-main>div:first-child{flex:1}.lm-module-select{width:100%;min-width:0}.lm-tools-toggle span{display:none}.lm-header-data{gap:8px;margin-top:9px}.lm-metrics{display:flex;overflow-x:auto;min-width:0;width:100%;flex:1 1 100%;scrollbar-width:thin;padding-bottom:2px}.lm-metric{min-width:112px;padding:8px 10px}.lm-metric b{font-size:.85rem}.lm-header-timer{width:100%}.lm-content-layout{padding:16px;gap:16px}.lm-main h1{margin-bottom:18px}.lm-stat-grid{gap:8px}.lm-stat-tile{padding:13px;min-height:110px;gap:8px}.lm-stat-tile strong{font-size:1.3rem}.lm-stat-tile small{font-size:.62rem}.lm-hero{padding:6px 0 10px}.lm-hero h1{font-size:1.9rem}.lm-main .card{padding:16px}.lm-main .fixed .card{padding:18px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
+
+/* High-density data stays readable; spacing is intentional rather than uniform. */
+.lm-main table.lm-habit-matrix th,.lm-main table.lm-habit-matrix td{padding:5px 4px;white-space:nowrap}
+.lm-main .lm-task-card{padding:17px 18px;border-radius:16px}
+.lm-main .lm-task-card .btn-ghost{padding:7px}
+.lm-main .lm-task-card .badge{background:#eef1f4}
+.lm-main .lm-active-timer{background:#151619;color:white;padding:36px 22px}
+.lm-main .lm-active-timer .text-ink-muted{color:#d0d5dc}
+.lm-main .lm-active-timer .btn-primary{background:#d9ecff;color:#151619}
+.lm-main .lm-active-timer .btn-secondary{background:#34373c;color:white}
+.lm-time-block{border-radius:10px;padding:6px 7px;font-size:.72rem;line-height:1.35;color:#151619}
+.lm-time-block:hover{outline:2px solid #1766a6;outline-offset:-2px}
+.lm-stat-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+.lm-main .lm-task-card.bg-red-50{background:#fff2f2}
+.lm-main [role=progressbar]{border:0;border-radius:999px;overflow:hidden}
+.lm-main .card h2,.lm-main .card h3{overflow-wrap:anywhere}
+@media(max-width:767px){.lm-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.lm-stat-tile:last-child:nth-child(odd){grid-column:1/-1}.lm-main .lm-task-card{padding:12px}.lm-main .lm-task-card .btn-ghost{padding:4px}.lm-main .lm-task-card .btn-ghost svg{width:17px;height:17px}}
