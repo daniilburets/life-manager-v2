@@ -100,6 +100,7 @@ export interface DailyBiometrics extends BaseEntity {
 }
 
 export interface DailyHabit extends BaseEntity {
+  sort_order?: number | null;
   project_id?: string | null;
   reward_xp?: number;
   reward_sapphires?: number;
