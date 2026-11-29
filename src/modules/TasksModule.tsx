@@ -1,17 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Plus, Copy, Trash2, Edit2, CalendarClock } from 'lucide-react';
+import { Plus, Copy, Trash2, Edit2, CalendarClock, Check, X } from 'lucide-react';
 import { SearchSelect } from '../components/SearchSelect';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal, softDeleteLocal } from '../lib/db';
-import { PRIORITIES, TASK_STATUSES, Task, TaskPriority, TaskStatus, todayISO } from '../types/models';
+import { PRIORITIES, TASK_STATUSES, Task, TaskPriority, TaskStatus } from '../types/models';
 import type { ShellProps } from '../types/shell';
 
+type TaskOutcome = 'ВЫПОЛНЕНО' | 'НЕ ВЫПОЛНЕНО';
+function localDay(offset=0):string {
+  const d=new Date();d.setDate(d.getDate()+offset);
+  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+}
 type ViewMode = 'list' | 'week' | 'month';
 type StatusPreset = 'actual' | 'planned' | 'inbox' | 'in_progress' | 'done' | 'failed' | 'all';
 
 export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
-  const today = todayISO();
+  const today = localDay();
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [statusPreset, setStatusPreset] = useState<StatusPreset>('actual');
   const [sphereFilter, setSphereFilter] = useState('');
@@ -24,6 +29,17 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Task | null>(null);
+  const [outcome,setOutcome]=useState<{id:string;title:string;status:TaskOutcome;date:string}|null>(null);
+  const [outcomeSaving,setOutcomeSaving]=useState(false);
+  const [outcomeError,setOutcomeError]=useState('');
+  const outcomeDialog=useRef<HTMLDialogElement>(null);
+  const outcomeOpen=Boolean(outcome);
+  useEffect(()=>{
+    const dialog=outcomeDialog.current;
+    if(!dialog)return;
+    if(outcomeOpen&&!dialog.open)dialog.showModal();
+    if(!outcomeOpen&&dialog.open)dialog.close();
+  },[outcomeOpen]);
 
   const [form, setForm] = useState({
     title: '',
@@ -139,9 +155,30 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
     setModalOpen(false);
   }
 
-  async function quickComplete(t: Task) {
-    const next: TaskStatus = t.status === 'ВЫПОЛНЕНО' ? 'ЗАПЛАНИРОВАННО' : 'ВЫПОЛНЕНО';
-    await upsertLocal('task', { ...t, status: next, completed_date: next === 'ВЫПОЛНЕНО' ? today : null });
+  function openOutcome(t:Task){
+    setOutcomeError('');
+    setOutcome({id:t.id,title:t.title,status:t.status==='НЕ ВЫПОЛНЕНО'?'НЕ ВЫПОЛНЕНО':'ВЫПОЛНЕНО',date:t.completed_date||localDay()});
+  }
+
+  async function saveOutcome(e:React.FormEvent){
+    e.preventDefault();
+    if(!outcome||outcomeSaving)return;
+    if(!outcome.date||outcome.date>localDay()){setOutcomeError('Выберите дату не позднее сегодняшней.');return;}
+    setOutcomeSaving(true);setOutcomeError('');
+    try{
+      await db.transaction('rw',db.task,db.sync_queue,async()=>{
+        const task=await db.task.get(outcome.id);
+        if(!task||task.is_deleted)throw new Error('Задача больше не существует.');
+        await upsertLocal('task',{...task,status:outcome.status,completed_date:outcome.date});
+      });
+      setOutcome(null);
+    }catch(e){setOutcomeError(e instanceof Error?e.message:String(e));}
+    finally{setOutcomeSaving(false);}
+  }
+
+  function outcomeButton(t:Task){
+    const done=t.status==='ВЫПОЛНЕНО',failed=t.status==='НЕ ВЫПОЛНЕНО';
+    return <button type="button" className={'lm-task-outcome '+(done?'is-done':failed?'is-failed':'')} aria-label={'Изменить результат: '+t.title+', '+t.status} title={t.status+' · Изменить результат'} aria-haspopup="dialog" onClick={()=>openOutcome(t)}>{done?<Check size={17} strokeWidth={2.5}/>:failed?<X size={17} strokeWidth={2.5}/>:null}</button>;
   }
 
   async function quickReschedule(t: Task) {
@@ -190,9 +227,9 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
             const pr = projects.find((p) => p.id === t.project_id);
             const hrs = hoursByTask[t.id] || 0;
     return <div key={t.id} className={'lm-task-card rounded-xl px-4 py-4 space-y-2 '+(isOverdue?'bg-red-50':'bg-white')}>
-      <div className="flex items-center gap-2"><input type="checkbox" className="shrink-0" aria-label="Выполнено" checked={t.status==='ВЫПОЛНЕНО'} onChange={()=>quickComplete(t)}/><span className={'flex-1 min-w-0 break-words text-base font-semibold '+(t.status==='ВЫПОЛНЕНО'?'line-through text-ink-muted':'')}>{t.title}</span><div className="flex items-center shrink-0 gap-0.5">
+      <div className="flex items-center gap-2">{outcomeButton(t)}<span className={'flex-1 min-w-0 break-words text-base font-semibold '+(t.status==='ВЫПОЛНЕНО'?'line-through text-ink-muted':'')}>{t.title}</span><div className="flex items-center shrink-0 gap-0.5">
       <button className="btn-ghost p-1.5" onClick={()=>openEdit(t)} title="Редактировать"><Edit2 size={19}/></button><button className="btn-ghost p-1.5" onClick={()=>navigator.clipboard?.writeText(t.title)} title="Копировать"><Copy size={19}/></button><button className="btn-ghost p-1.5" onClick={()=>quickReschedule(t)} title="Перенести"><CalendarClock size={19}/></button><button className="btn-ghost p-1.5" onClick={()=>softDeleteLocal('task',t.id)} title="Удалить"><Trash2 size={19}/></button></div></div>
-      <div className="flex flex-wrap items-center gap-1 pl-6 lm-task-chips"><span className="badge">{t.priority}</span>{sp&&<span className="badge">{sp.name}</span>}{pr&&<span className="badge">{pr.name}</span>}{t.planned_date&&<span className="badge">{t.planned_date}{t.start_time?' '+t.start_time.slice(0,5):''}</span>}{hrs>0&&<span className="badge">{hrs.toFixed(1)} ч</span>}</div>
+      <div className="flex flex-wrap items-center gap-1 pl-9 lm-task-chips"><span className="badge">{t.priority}</span>{sp&&<span className="badge">{sp.name}</span>}{pr&&<span className="badge">{pr.name}</span>}{t.planned_date&&<span className="badge">{t.planned_date}{t.start_time?' '+t.start_time.slice(0,5):''}</span>}{hrs>0&&<span className="badge">{hrs.toFixed(1)} ч</span>}</div>
     </div>;
 
   }
@@ -306,9 +343,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
                 </div>
                 <div className="space-y-1">
                   {dayTasks.map((t) => (
-                    <div key={t.id} onClick={() => openEdit(t)} className="text-xs p-1 border border-border cursor-pointer hover:bg-surface-muted truncate">
-                      [{t.priority}] {t.title}
-                    </div>
+                    <div key={t.id} className="flex items-center gap-2 rounded-lg bg-surface-muted p-2 text-xs">{outcomeButton(t)}<button type="button" className="min-w-0 flex-1 text-left break-words hover:underline" onClick={()=>openEdit(t)}>[{t.priority}] {t.title}</button></div>
                   ))}
                 </div>
               </div>
@@ -397,6 +432,16 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
           </form>
         </div>
       )}
+      <dialog ref={outcomeDialog} className="lm-outcome-dialog" aria-labelledby="lm-outcome-title" onCancel={e=>{e.preventDefault();if(!outcomeSaving)setOutcome(null);}} onClick={e=>{if(e.target===e.currentTarget&&!outcomeSaving)setOutcome(null);}}>
+        {outcome&&<form onSubmit={saveOutcome} className="space-y-3 text-xs">
+          <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 id="lm-outcome-title">Результат задачи</h2><p className="text-ink-muted mt-1 break-words">{outcome.title}</p></div><button type="button" className="btn-ghost p-1" aria-label="Закрыть" disabled={outcomeSaving} onClick={()=>setOutcome(null)}><X size={19}/></button></div>
+          <label className="block">{outcome.status==='ВЫПОЛНЕНО'?'Дата выполнения':'Дата фиксации результата'}<input type="date" className="input mt-1" required max={localDay()} value={outcome.date} disabled={outcomeSaving} onChange={e=>setOutcome({...outcome,date:e.target.value})}/></label>
+          <div className="flex gap-2">{[{label:'Сегодня',date:localDay()},{label:'Вчера',date:localDay(-1)}].map(d=><button type="button" key={d.label} aria-pressed={outcome.date===d.date} className={'lm-outcome-chip '+(outcome.date===d.date?'selected':'')} disabled={outcomeSaving} onClick={()=>setOutcome({...outcome,date:d.date})}>{d.label}</button>)}</div>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Статус">{(['ВЫПОЛНЕНО','НЕ ВЫПОЛНЕНО'] as const).map(status=><button key={status} type="button" aria-pressed={outcome.status===status} className={'lm-outcome-chip '+(outcome.status===status?'selected':'')} disabled={outcomeSaving} onClick={()=>setOutcome({...outcome,status})}>{status==='ВЫПОЛНЕНО'?<Check size={15}/>:<X size={15}/>} {status==='ВЫПОЛНЕНО'?'ВЫПОЛНЕНО':'НЕВЫПОЛНЕНО'}</button>)}</div>
+          {outcomeError&&<p role="alert" className="text-red-700">{outcomeError}</p>}
+          <div className="flex justify-end gap-2 pt-1"><button type="button" className="btn-secondary" disabled={outcomeSaving} onClick={()=>setOutcome(null)}>Отмена</button><button type="submit" className="btn-primary" disabled={outcomeSaving}>{outcomeSaving?'Сохранение…':'Сохранить'}</button></div>
+        </form>}
+      </dialog>
     </Layout>
   );
 };
