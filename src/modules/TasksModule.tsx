@@ -189,8 +189,8 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
             const sp = spheres.find((s) => s.id === t.sphere_id);
             const pr = projects.find((p) => p.id === t.project_id);
             const hrs = hoursByTask[t.id] || 0;
-    return <div key={t.id} className={'rounded-lg px-3 py-2.5 space-y-1.5 '+(isOverdue?'bg-red-50':'bg-white')}>
-      <div className="flex items-center gap-2"><input type="checkbox" className="shrink-0" aria-label="Выполнено" checked={t.status==='ВЫПОЛНЕНО'} onChange={()=>quickComplete(t)}/><span className={'flex-1 min-w-0 break-words text-base font-medium '+(t.status==='ВЫПОЛНЕНО'?'line-through text-ink-muted':'')}>{t.title}</span><div className="flex items-center shrink-0 gap-0.5">
+    return <div key={t.id} className={'lm-task-card rounded-xl px-4 py-4 space-y-2 '+(isOverdue?'bg-red-50':'bg-white')}>
+      <div className="flex items-center gap-2"><input type="checkbox" className="shrink-0" aria-label="Выполнено" checked={t.status==='ВЫПОЛНЕНО'} onChange={()=>quickComplete(t)}/><span className={'flex-1 min-w-0 break-words text-base font-semibold '+(t.status==='ВЫПОЛНЕНО'?'line-through text-ink-muted':'')}>{t.title}</span><div className="flex items-center shrink-0 gap-0.5">
       <button className="btn-ghost p-1.5" onClick={()=>openEdit(t)} title="Редактировать"><Edit2 size={19}/></button><button className="btn-ghost p-1.5" onClick={()=>navigator.clipboard?.writeText(t.title)} title="Копировать"><Copy size={19}/></button><button className="btn-ghost p-1.5" onClick={()=>quickReschedule(t)} title="Перенести"><CalendarClock size={19}/></button><button className="btn-ghost p-1.5" onClick={()=>softDeleteLocal('task',t.id)} title="Удалить"><Trash2 size={19}/></button></div></div>
       <div className="flex flex-wrap items-center gap-1 pl-6 lm-task-chips"><span className="badge">{t.priority}</span>{sp&&<span className="badge">{sp.name}</span>}{pr&&<span className="badge">{pr.name}</span>}{t.planned_date&&<span className="badge">{t.planned_date}{t.start_time?' '+t.start_time.slice(0,5):''}</span>}{hrs>0&&<span className="badge">{hrs.toFixed(1)} ч</span>}</div>
     </div>;
