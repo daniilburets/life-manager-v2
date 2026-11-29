@@ -7,6 +7,7 @@ import { MOOD_LEVELS } from '../types/models';
 import type { ShellProps } from '../types/shell';
 
 export const MoodModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
+  const [scale,setScale]=useState(30);
   const [open, setOpen] = useState(false);
   const [dateStr, setDateStr] = useState(() => new Date().toISOString().slice(0, 10));
   const [timeStr, setTimeStr] = useState(() => new Date().toTimeString().slice(0, 5));
@@ -17,6 +18,13 @@ export const MoodModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const [note, setNote] = useState('');
 
   const logs = useLiveQuery(() => db.mood_logs.filter((m) => !m.is_deleted).reverse().sortBy('logged_at'), [], []);
+  const end=new Date();end.setHours(23,59,59,999);const start=new Date(end);start.setDate(start.getDate()-scale+1);start.setHours(0,0,0,0);
+  const metrics=[{key:'mood_score',name:'Настроение',color:'#1766a6'},{key:'stress_score',name:'Стресс',color:'#c2410c'},{key:'energy_score',name:'Энергия',color:'#15803d'},{key:'anxiety_score',name:'Тревога',color:'#7c3aed'}] as const;
+  const grouped=new Map<string,typeof logs>();
+  for(const l of logs){const d=new Date(l.logged_at);if(d<start||d>end)continue;const key=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');grouped.set(key,[...(grouped.get(key)||[]),l]);}
+  const points=[...grouped.entries()].sort(([a],[b])=>a.localeCompare(b));
+  const x=(date:string)=>42+(Date.parse(date+'T12:00:00')-start.getTime())/(end.getTime()-start.getTime())*700;
+  const y=(score:number)=>220-(score-1)/6*190;
   const currentLevel = MOOD_LEVELS.find((l) => l.score === mood) || MOOD_LEVELS[3];
 
   function setNow() {
@@ -63,6 +71,7 @@ export const MoodModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   return (
     <Layout {...shell} sidebarContent={sidebar}>
       <h1 className="text-lg font-semibold mb-3">Трекер настроения</h1>
+      <section className="card space-y-3 mb-5"><div className="flex flex-wrap items-center justify-between gap-2"><h2>Динамика состояния</h2><div className="flex flex-wrap gap-1">{[[7,'Неделя'],[30,'Месяц'],[183,'Полгода'],[365,'Год']].map(([n,label])=><button key={n} className={scale===n?'btn-primary':'btn-secondary'} onClick={()=>setScale(Number(n))}>{label}</button>)}</div></div><div className="flex flex-wrap gap-4 text-xs">{metrics.map(m=><span key={m.key} style={{color:m.color}}>● {m.name}</span>)}</div>{!points.length?<p className="text-ink-muted">Нет записей за выбранный период.</p>:<svg viewBox="0 0 770 255" className="w-full" role="img" aria-label="Средние ежедневные оценки состояния">{Array.from({length:7},(_,i)=><g key={i}><line x1="42" x2="742" y1={y(i+1)} y2={y(i+1)} stroke="#d9dde3"/><text x="25" y={y(i+1)+4} textAnchor="middle" fontSize="11">{i+1}</text></g>)}{metrics.map(m=><g key={m.key}><polyline fill="none" stroke={m.color} strokeWidth="2.5" points={points.map(([d,ls])=>x(d)+','+y(ls.reduce((a,l)=>a+Number(l[m.key]),0)/ls.length)).join(' ')}/>{points.map(([d,ls])=>{const value=ls.reduce((a,l)=>a+Number(l[m.key]),0)/ls.length;return <circle key={d} cx={x(d)} cy={y(value)} r="3" fill={m.color}><title>{d}: {m.name} {value.toFixed(2)}</title></circle>})}</g>)}<text x="42" y="245" fontSize="10">{start.toLocaleDateString('ru-RU')}</text><text x="742" y="245" textAnchor="end" fontSize="10">{end.toLocaleDateString('ru-RU')}</text></svg>}<p className="text-xs text-ink-muted">Средние оценки по дням; дни без записей не заменяются нулями.</p></section>
       <div className="space-y-2">
         {logs.map((m) => {
           const meta = MOOD_LEVELS.find((l) => l.score === m.mood_score);

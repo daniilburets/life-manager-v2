@@ -185,7 +185,7 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
 
   const sidebar = (
     <div className="space-y-3 text-xs">
-      <div className="border border-ink bg-white p-2.5">
+      <div className="border border-ink bg-white p-2.5 rounded-2xl">
         <p className="text-ink-muted">Итого по всем счетам</p>
         <p className="text-base font-mono font-bold">{Math.round(totalRub).toLocaleString('ru-RU')} ₽</p>
       </div>

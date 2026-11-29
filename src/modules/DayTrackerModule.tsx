@@ -18,7 +18,9 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
   const [showArchived,setShowArchived]=useState(false);
   const [bioForm,setBioForm]=useState({start:'',end:'',nightmares:'',steps:'',weight:'',min:'',max:'',avg:''});
   const allHabits=useLiveQuery(()=>db.daily_habits.filter(h=>!h.is_deleted).toArray(),[],[]);
-  const habits=allHabits.filter(h=>h.is_active||showArchived);
+  const orderedHabits=[...allHabits].sort((a,b)=>(a.sort_order??Number.MAX_SAFE_INTEGER)-(b.sort_order??Number.MAX_SAFE_INTEGER)||a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id));
+  const habits=orderedHabits.filter(h=>h.is_active||showArchived);
+  async function moveHabit(id:string,delta:number){const i=habits.findIndex(h=>h.id===id),target=habits[i+delta];if(!target)return;const ordered=[...orderedHabits],a=ordered.findIndex(h=>h.id===id),b=ordered.findIndex(h=>h.id===target.id);[ordered[a],ordered[b]]=[ordered[b],ordered[a]];await db.transaction('rw',db.daily_habits,db.sync_queue,async()=>{for(const [index,h] of ordered.entries())if(h.sort_order!==index)await upsertLocal('daily_habits',{...h,sort_order:index});});}
   const allLogs=useLiveQuery(()=>db.daily_habit_logs.filter(l=>!l.is_deleted).toArray(),[],[]);
   const spheres=useLiveQuery(()=>db.sphere_of_life.filter(x=>!x.is_deleted).sortBy('sort_order'),[],[]);
   const projects=useLiveQuery(()=>db.projects.filter(x=>!x.is_deleted).toArray(),[],[]);
@@ -48,7 +50,7 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
   }
 
   function addHabit(h?:DailyHabit){setHabitDraft({original:h||null,name:h?.name||'',active:h?.is_active??true,xp:String(h?.reward_xp??0),sapphires:String(h?.reward_sapphires??0),sphere:h?.sphere_id||'',project:h?.project_id||''});}
-  async function saveHabit(e:React.FormEvent){e.preventDefault();if(!habitDraft?.name.trim())return;const h=habitDraft;await upsertLocal('daily_habits',{...(h.original||{}),name:h.name.trim(),is_active:h.active,habit_type:h.original?.habit_type||'boolean',points_weight:h.original?.points_weight??1,sphere_id:h.sphere||null,project_id:h.project||null,reward_xp:Number(h.xp),reward_sapphires:Number(h.sapphires)});setHabitDraft(null);}
+  async function saveHabit(e:React.FormEvent){e.preventDefault();if(!habitDraft?.name.trim())return;const h=habitDraft;await upsertLocal('daily_habits',{...(h.original||{}),name:h.name.trim(),sort_order:h.original?.sort_order??(Math.max(-1,...allHabits.map(x=>x.sort_order??-1))+1),is_active:h.active,habit_type:h.original?.habit_type||'boolean',points_weight:h.original?.points_weight??1,sphere_id:h.sphere||null,project_id:h.project||null,reward_xp:Number(h.xp),reward_sapphires:Number(h.sapphires)});setHabitDraft(null);}
   function addStreak(s?:AbstinenceStreak){setStreakDraft({original:s||null,kind:s?.streak_type||'abstinence',title:s?.title||'',start:s?localDate(new Date(s.started_at)):localDate(new Date()),end:s?.target_date||'',xp:String(s?.reward_xp??0),sapphires:String(s?.reward_sapphires??0)});}
   async function saveStreak(e:React.FormEvent){e.preventDefault();if(!streakDraft?.title.trim())return;const s=streakDraft;if(s.kind==='abstinence'&&(!s.end||s.end<s.start)){alert('Укажите дату окончания не раньше начала');return;}await upsertLocal('abstinence_streaks',{...(s.original||{}),title:s.title.trim(),streak_type:s.kind,started_at:s.original&&localDate(new Date(s.original.started_at))===s.start?s.original.started_at:new Date(s.start+'T00:00:00').toISOString(),target_date:s.kind==='abstinence'?s.end:null,reward_xp:Number(s.xp),reward_sapphires:Number(s.sapphires),relapse_history:s.original?.relapse_history||[],is_archived:s.original?.is_archived??false});setStreakDraft(null);}
   function stats(id:string,n:number){const end=new Date();const start=new Date(end.getFullYear(),end.getMonth(),end.getDate()-n+1);return new Set(allLogs.filter(l=>l.habit_id===id&&l.status==='done'&&l.log_date>=localDate(start)&&l.log_date<=localDate(end)).map(l=>l.log_date)).size;}
@@ -109,7 +111,7 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
                   const pct = Math.round((doneCount / daysInMonth) * 100);
                   return (
                     <tr key={h.id} className="border-b border-border">
-                      <td className="p-1 font-medium sticky left-0 bg-white"><button type="button" className="text-left hover:underline" onClick={()=>addHabit(h)}>{h.name}{!h.is_active?" (архив)":""}</button></td>
+                      <td className="p-1 font-medium sticky left-0 bg-white"><div className="flex items-center gap-1"><div className="flex flex-col"><button type="button" title="Выше" aria-label="Переместить выше" disabled={habits[0]?.id===h.id} onClick={()=>moveHabit(h.id,-1)}>↑</button><button type="button" title="Ниже" aria-label="Переместить ниже" disabled={habits[habits.length-1]?.id===h.id} onClick={()=>moveHabit(h.id,1)}>↓</button></div><button type="button" className="text-left hover:underline" onClick={()=>addHabit(h)}>{h.name}{!h.is_active?" (архив)":""}</button></div></td>
                       {dayList.map((d) => {
                         const isDone = logs.some((l) => l.habit_id === h.id && l.log_date === d && l.status === 'done');
                         return (

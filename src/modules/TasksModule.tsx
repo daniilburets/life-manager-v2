@@ -13,12 +13,15 @@ function localDay(offset=0):string {
   return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 }
 type ViewMode = 'list' | 'week' | 'month';
-type StatusPreset = 'actual' | 'planned' | 'inbox' | 'in_progress' | 'done' | 'failed' | 'all';
+type StatusPreset = 'actual' | 'planned' | 'inbox' | 'in_progress' | 'done' | 'failed' | 'overdue' | 'all';
 
 export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const today = localDay();
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [statusPreset, setStatusPreset] = useState<StatusPreset>('actual');
+  const [dateFilter,setDateFilter]=useState('');
+  const [customDate,setCustomDate]=useState(localDay());
+  const filterDate=dateFilter==='custom'?customDate:dateFilter===''?'':localDay(Number(dateFilter));
   const [sphereFilter, setSphereFilter] = useState('');
   const [projectFilter, setProjectFilter] = useState('');
   const [groupBy, setGroupBy] = useState<'none' | 'date' | 'project' | 'sphere' | 'priority'>('none');
@@ -79,19 +82,22 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
             return t.status === 'В ПРОЦЕССЕ';
           case 'done':
             return ['ВЫПОЛНЕНО', 'ЧАСТИЧНО ВЫПОЛНЕНО'].includes(t.status);
+          case 'overdue':
+            return !!t.planned_date&&t.planned_date<today&&['ЗАПЛАНИРОВАННО','ЗАПЛАНИРОВАННО (долгосрочное)','В ПРОЦЕССЕ'].includes(t.status);
           case 'failed':
             return ['НЕ ВЫПОЛНЕНО', 'НЕ АКТУАЛЬНО'].includes(t.status);
           default:
             return true;
         }
   }
-  const statusOptions: [StatusPreset,string][]=[['actual','Актуальные'],['planned','Запланированные'],['inbox','Входящие (без даты)'],['in_progress','В процессе'],['done','Выполненные'],['failed','Не выполненные'],['all','Все']];
-  const scopedTasks=tasks.filter(t=>(!sphereFilter||t.sphere_id===sphereFilter)&&(!projectFilter||t.project_id===projectFilter));
+  const statusOptions: [StatusPreset,string][]=[['actual','Актуальные'],['overdue','Просроченные'],['planned','Запланированные'],['inbox','Входящие (без даты)'],['in_progress','В процессе'],['done','Выполненные'],['failed','Не выполненные'],['all','Все']];
+  const scopedTasks=tasks.filter(t=>(!sphereFilter||t.sphere_id===sphereFilter)&&(!projectFilter||t.project_id===projectFilter)&&(!filterDate||t.planned_date===filterDate));
   const filtered = useMemo(() => {
     return tasks
       .filter((t) => {
         if (sphereFilter && t.sphere_id !== sphereFilter) return false;
         if (projectFilter && t.project_id !== projectFilter) return false;
+        if(filterDate&&t.planned_date!==filterDate)return false;
         return matchesStatus(t,statusPreset);
       })
       .sort((a, b) => {
@@ -100,7 +106,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
         if (!a.planned_date || !b.planned_date) return Number(!a.planned_date) - Number(!b.planned_date);
         return dir * a.planned_date.localeCompare(b.planned_date);
       });
-  }, [tasks, sphereFilter, projectFilter, statusPreset, sortBy, sortDirection]);
+  }, [tasks, sphereFilter, projectFilter, statusPreset, sortBy, sortDirection,filterDate,today]);
 
   function openNew() {
     setEditing(null);
@@ -260,6 +266,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
         <div className="space-y-1">{statusOptions.map(([key,label])=><button type="button" key={key} aria-pressed={statusPreset===key} className={(statusPreset===key?'btn-primary':'btn-secondary')+' w-full justify-between text-left gap-2'} onClick={()=>setStatusPreset(key)}><span>{label}</span><span className="lm-status-count">{scopedTasks.filter(t=>matchesStatus(t,key)).length}</span></button>)}</div>
       </div>
 
+      <div className="space-y-1"><p className="font-semibold uppercase text-ink-muted">Планируемая дата</p><select className="input" value={dateFilter} onChange={e=>setDateFilter(e.target.value)}>{[['','Все даты'],['-2','Позавчера'],['-1','Вчера'],['0','Сегодня'],['1','Завтра'],['2','Послезавтра'],['custom','Конкретная дата']].map(([v,label])=><option key={v} value={v}>{label}</option>)}</select>{dateFilter==='custom'&&<input type="date" className="input" value={customDate} onChange={e=>setCustomDate(e.target.value)}/>}</div>
       <div>
         <p className="font-semibold uppercase text-ink-muted mb-1">Сфера</p>
         <SearchSelect options={spheres} value={sphereFilter} placeholder="Все сферы" onChange={id=>{setSphereFilter(id);if(id&&projects.find(p=>p.id===projectFilter)?.sphere_id!==id)setProjectFilter('');}}/>
@@ -293,18 +300,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
         </div>
       )}
 
-      <div className="border-t border-border pt-2 space-y-1">
-        <p className="font-semibold uppercase text-ink-muted">Приоритеты (P1–P5)</p>
-        {PRIORITIES.map((p) => {
-          const cnt = filtered.filter((t) => t.priority === p).length;
-          return (
-            <div key={p} className="flex justify-between font-mono">
-              <span>{p}</span>
-              <span>{cnt}</span>
-            </div>
-          );
-        })}
-      </div>
+
     </div>
   );
 
