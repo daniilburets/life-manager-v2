@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Award, Flame, Edit2, Gift, Trash2 } from 'lucide-react';
+import { SearchSelect } from '../components/SearchSelect';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal, adjustGameMetric, softDeleteLocal } from '../lib/db';
 import { Project, ProjectEntityKind, ProjectStatus, Task, TaskPriority, TaskStatus, PRIORITIES, TASK_STATUSES, todayISO } from '../types/models';
@@ -9,6 +10,7 @@ import type { ShellProps } from '../types/shell';
 export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKind }> = ({ shell, kind }) => {
   const isProject = kind === 'project';
   const [viewMode, setViewMode] = useState<'cards' | 'list' | 'gantt' | 'graveyard'>('cards');
+  const [statusFilter,setStatusFilter]=useState<ProjectStatus|'all'>('all');
   const [sphereFilter, setSphereFilter] = useState('');
   const [reward, setReward] = useState<{project: Project; title: string; url: string} | null>(null);
   const [tableFilters, setTableFilters] = useState<Record<string,string>>({});
@@ -43,11 +45,12 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
   const tasks = useLiveQuery(() => db.task.filter((t) => !t.is_deleted).toArray(), [], []);
   const timeLogs = useLiveQuery(() => db.accounting_time.filter((t) => !t.is_deleted).toArray(), [], []);
 
-  const filtered = projects.filter((p) => {
-    if (sphereFilter && p.sphere_id !== sphereFilter) return false;
-    if (viewMode === 'graveyard') return p.status === 'cancelled';
-    return p.status !== 'cancelled';
-  });
+  const expenses=useLiveQuery(()=>db.transactions.filter(t=>!t.is_deleted&&t.tx_type==='expense').toArray(),[],[]);
+  const statusOptions:[ProjectStatus|'all',string][]=[['all','Все'],['idea','Идеи'],['active','Активные'],['on_hold','На паузе'],['completed','Завершённые'],['cancelled','Отменённые'],['archived','Архив']];
+  const scopedProjects=projects.filter(p=>!sphereFilter||p.sphere_id===sphereFilter);
+  const filtered=scopedProjects.filter(p=>viewMode==='graveyard'?p.status==='cancelled':statusFilter==='all'?true:p.status===statusFilter);
+  function actualHours(id:string){return timeLogs.filter(l=>l.project_id===id&&l.ended_at).reduce((sum,l)=>sum+Number(l.duration_sec||0),0)/3600;}
+  function actualMoney(id:string){const totals=new Map<string,number>();for(const t of expenses.filter(t=>t.project_id===id)){totals.set(t.currency,(totals.get(t.currency)||0)+Number(t.amount));}return Array.from(totals).map(([currency,amount])=>amount.toLocaleString('ru-RU',{maximumFractionDigits:2})+' '+(currency==='RUB'?'₽':currency)).join(' · ')||'0 ₽';}
 
   function progress(id: string) {
     const linked = tasks.filter(t => t.project_id === id);
@@ -187,19 +190,17 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
               ['graveyard', 'Кладбище проектов'],
             ] as const
           ).map(([m, label]) => (
-            <button key={m} onClick={() => setViewMode(m)} className={viewMode === m ? 'btn-primary w-full text-xs' : 'btn-secondary w-full text-xs'}>
+            <button key={m} onClick={() => {setViewMode(m);if(m==='graveyard')setStatusFilter('cancelled');else if(viewMode==='graveyard')setStatusFilter('all');}} className={viewMode === m ? 'btn-primary w-full text-xs' : 'btn-secondary w-full text-xs'}>
               {label}
             </button>
           ))}
         </div>
       )}
 
+      {isProject&&<div className="space-y-1"><p className="font-semibold uppercase text-ink-muted mb-1">Статусы</p>{statusOptions.map(([key,label])=><button type="button" key={key} aria-pressed={statusFilter===key} className={(statusFilter===key?'btn-primary':'btn-secondary')+' w-full justify-between text-left gap-2'} onClick={()=>{setStatusFilter(key);if(viewMode==='graveyard'&&key!=='cancelled')setViewMode('cards');}}><span>{label}</span><span className="lm-status-count">{scopedProjects.filter(p=>key==='all'||p.status===key).length}</span></button>)}</div>}
       <div>
         <p className="font-semibold uppercase text-ink-muted mb-1">Сфера жизни</p>
-        <select className="input text-xs" value={sphereFilter} onChange={(e) => setSphereFilter(e.target.value)}>
-          <option value="">Все сферы</option>
-          {spheres.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
+        <SearchSelect options={spheres} value={sphereFilter} onChange={setSphereFilter} placeholder="Все сферы"/>
       </div>
     </div>
   );
@@ -299,11 +300,8 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
           <h2 className="text-base font-semibold mb-3">{editing ? (isProject ? 'Редактировать проект' : 'Редактировать микросферу') : (isProject ? 'Новый проект' : 'Новая микросфера')}</h2>
           <div className={editing ? 'grid grid-cols-1 md:grid-cols-2 gap-4' : ''}>
           <form onSubmit={saveItem} className="space-y-3">
-            <input className="input" required placeholder="Название" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            <select className="input" required value={form.sphere_id} onChange={(e) => setForm({ ...form, sphere_id: e.target.value })}>
-              <option value="">Выберите сферу</option>
-              {spheres.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
+            <input className="input lm-project-name" required placeholder="Название" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <SearchSelect options={spheres} value={form.sphere_id} onChange={id=>setForm({...form,sphere_id:id})} placeholder="Выберите сферу"/>
             {isProject && (
               <>
                 <label className="block">Статус
@@ -325,6 +323,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
                   <label className="block text-xs">Бюджет времени (часы)<input type="number" step="0.01" min="0" className="input" placeholder="Бюджет часов" value={form.planned_budget_hours} onChange={(e) => setForm({ ...form, planned_budget_hours: e.target.value })} /></label>
                   <label className="block text-xs">Денежный бюджет (₽)<input type="number" step="0.01" min="0" className="input" placeholder="Бюджет ₽" value={form.planned_budget_money} onChange={(e) => setForm({ ...form, planned_budget_money: e.target.value })} /></label>
                 </div>
+                <div className="grid grid-cols-2 gap-2"><div className="rounded-lg bg-surface-muted p-2"><p className="text-ink-muted text-xs">Фактическое время</p><b>{editing?actualHours(editing.id).toLocaleString('ru-RU',{maximumFractionDigits:2}):'0'} ч</b></div><div className="rounded-lg bg-surface-muted p-2"><p className="text-ink-muted text-xs">Фактические расходы</p><b>{editing?actualMoney(editing.id):'0 ₽'}</b></div></div>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block text-xs">Награда XP<input type="number" step="0.01" min="0" className="input" placeholder="Награда XP" value={form.reward_xp} onChange={(e) => setForm({ ...form, reward_xp: e.target.value })} /></label>
                   <label className="block text-xs">Награда сапфиров<input type="number" step="0.01" min="0" className="input" placeholder="Награда Сапфиры" value={form.reward_sapphires} onChange={(e) => setForm({ ...form, reward_sapphires: e.target.value })} /></label>
