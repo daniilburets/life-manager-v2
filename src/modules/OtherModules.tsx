@@ -69,54 +69,19 @@ export const NutritionModule:React.FC<{shell:ShellProps;sub:'diary'|'stock'|'pro
  </Layout>;
 };
 
-export const ReadingModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
-  const today = todayISO();
-  const books = useLiveQuery(() => db.books.filter((b) => !b.is_deleted).toArray(), [], []);
-  const sessions = useLiveQuery(() => db.reading_sessions.filter((s) => !s.is_deleted).toArray(), [], []);
-
-  const readToday = sessions.filter((s) => s.session_date === today).reduce((a, s) => a + s.units_read, 0);
-  const readMonth = sessions.filter((s) => s.session_date.startsWith(today.slice(0, 7))).reduce((a, s) => a + s.units_read, 0);
-  const readYear = sessions.filter((s) => s.session_date.startsWith(today.slice(0, 4))).reduce((a, s) => a + s.units_read, 0);
-
-  async function addBook() {
-    const title = prompt('Название книги:');
-    if (!title?.trim()) return;
-    const total = Number(prompt('Всего страниц / минут:', '300') || 300);
-    await upsertLocal('books', { title: title.trim(), format: 'paper', status: 'reading', total_units: total });
-  }
-
-  async function addSession(bookId: string) {
-    const pages = Number(prompt('Сколько страниц/минут прочитано:', '20') || 0);
-    if (pages <= 0) return;
-    await upsertLocal('reading_sessions', { book_id: bookId, session_date: today, units_read: pages });
-  }
-
-  return (
-    <Layout {...shell} sidebarContent={<button className="btn-primary w-full text-xs" onClick={addBook}><Plus className="w-3.5 h-3.5" /> Добавить книгу</button>}>
-      <h1 className="text-lg font-semibold mb-3">Трекер чтения</h1>
-      <div className="grid grid-cols-3 gap-3 mb-4 text-xs">
-        <div className="card"><p className="text-ink-muted">Сегодня</p><p className="text-lg font-mono font-bold">{readToday}</p></div>
-        <div className="card"><p className="text-ink-muted">В этом месяце</p><p className="text-lg font-mono font-bold">{readMonth}</p></div>
-        <div className="card"><p className="text-ink-muted">В этом году</p><p className="text-lg font-mono font-bold">{readYear}</p></div>
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-        {books.map((b) => {
-          const read = sessions.filter((s) => s.book_id === b.id).reduce((a, s) => a + s.units_read, 0);
-          const pct = b.total_units ? Math.min(100, Math.round((read / b.total_units) * 100)) : 0;
-          return (
-            <div key={b.id} className="card space-y-2">
-              <div className="flex justify-between"><span className="font-semibold">{b.title}</span><span className="badge">{b.status}</span></div>
-              <div className="h-2 bg-surface-muted border border-border"><div className="h-full bg-ink" style={{ width: `${pct}%` }} /></div>
-              <div className="flex justify-between items-center font-mono">
-                <span>{pct}% ({read}/{b.total_units})</span>
-                <button className="btn-secondary text-xs py-0.5" onClick={() => addSession(b.id)}>+ Прочитано</button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </Layout>
-  );
+const bookFormats:[string,string][]=[['paper','Бумажная'],['ebook_phone','Электронная (телефон)'],['ebook_tablet','Электронная (планшет)'],['audio','Аудиокнига']];
+const bookStatuses:[string,string][]=[['planned','Запланирована'],['reading','Читаю'],['completed','Прочитана'],['dropped','Брошена']];
+export const ReadingModule:React.FC<{shell:ShellProps}>=({shell})=>{
+ const books=useLiveQuery(()=>db.books.filter(b=>!b.is_deleted).toArray(),[],[]);const sessions=useLiveQuery(()=>db.reading_sessions.filter(s=>!s.is_deleted).toArray(),[],[]);const spheres=useLiveQuery(()=>db.sphere_of_life.filter(s=>!s.is_deleted).toArray(),[],[]);
+ const [year,setYear]=useState(new Date().getFullYear());const [kind,setKind]=useState<'pages'|'audio'>('pages');const [editor,setEditor]=useState<'book'|'session'|null>(null);const [editing,setEditing]=useState<Book|null>(null);const [v,setV]=useState<Record<string,string>>({});
+ const set=(k:string,value:string)=>setV(o=>({...o,[k]:value}));
+ function openBook(b?:Book){setEditing(b||null);setV({format:'paper',status:'planned',total_units:'0',...strings((b||{}) as unknown as Record<string,unknown>)});setEditor('book');}
+ function openSession(id=''){setV({book_id:id,session_date:localDate(),units_read:'20'});setEditor('session');}
+ const fields:Field[]=[{key:'title',label:'Название',required:true},{key:'author',label:'Автор'},{key:'publish_year',label:'Год издания',type:'number',step:'1'},{key:'genre',label:'Жанр'},{key:'format',label:'Формат',options:bookFormats},{key:'status',label:'Статус',options:bookStatuses},{key:'total_units',label:v.format==='audio'?'Длительность, мин':'Количество страниц',type:'number',min:0,step:'1',required:true},{key:'started_date',label:'Дата начала',type:'date'},{key:'finished_date',label:'Дата окончания',type:'date'},{key:'rating_utility',label:'Полезность (1–10)',type:'number',min:1,max:10,step:'1'},{key:'rating_uniqueness',label:'Уникальность (1–10)',type:'number',min:1,max:10,step:'1'},{key:'rating_interest',label:'Интерес (1–10)',type:'number',min:1,max:10,step:'1'},{key:'sphere_id',label:'Сфера жизни',search:spheres},{key:'notes_url',label:'Ссылка на заметки',type:'url'},{key:'cover_url',label:'Ссылка на обложку',type:'url'}];
+ async function save(e:React.FormEvent){e.preventDefault();if(editor==='book'){if(!v.title?.trim())return;const data:Record<string,unknown>={...(editing||{})};for(const f of fields)data[f.key]=f.type==='number'?numeric(v[f.key]):v[f.key]||null;await upsertLocal('books',{...data,title:v.title.trim(),total_units:Number(v.total_units||0)});}else{if(!books.some(b=>b.id===v.book_id)||Number(v.units_read)<=0||!Number.isInteger(Number(v.units_read))){alert('Выберите книгу и положительное число страниц или минут');return;}await upsertLocal<ReadingSession>('reading_sessions',{book_id:v.book_id,session_date:v.session_date,units_read:Number(v.units_read),location:v.location||null,note:v.note||null});}setEditor(null);}
+ const eligible=new Set(books.filter(b=>kind==='audio'?b.format==='audio':b.format!=='audio').map(b=>b.id));const relevant=sessions.filter(s=>eligible.has(s.book_id));const months=Array.from({length:12},(_,i)=>relevant.filter(s=>s.session_date.startsWith(year+'-'+String(i+1).padStart(2,'0'))).reduce((a,s)=>a+Number(s.units_read),0));const max=Math.max(1,...months);const unit=kind==='audio'?'мин':'стр.';
+ const controls=<div className="space-y-2"><button className="btn-primary w-full" onClick={()=>openBook()}>Добавить книгу</button><button className="btn-secondary w-full" onClick={()=>openSession()}>Добавить запись прочитанного</button></div>;
+ return <Layout {...shell} sidebarContent={controls}><div className="flex flex-wrap items-center justify-between gap-2"><h1>Трекер чтения</h1><div className="flex flex-wrap gap-2"><button className="btn-secondary" onClick={()=>openSession()}>Записать прочитанное</button><button className="btn-primary" onClick={()=>openBook()}>Добавить книгу</button></div></div><section className="card mb-5 space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><h2>Прочитано за год</h2><div className="flex gap-2 items-center"><button className="btn-secondary" onClick={()=>setYear(y=>y-1)}>←</button><b>{year}</b><button className="btn-secondary" onClick={()=>setYear(y=>y+1)}>→</button></div></div><div className="flex gap-2"><button className={kind==='pages'?'btn-primary':'btn-secondary'} onClick={()=>setKind('pages')}>Страницы</button><button className={kind==='audio'?'btn-primary':'btn-secondary'} onClick={()=>setKind('audio')}>Аудио, минуты</button></div><div className="text-2xl font-bold">{months.reduce((a,b)=>a+b,0)} {unit}</div><div className="overflow-x-auto"><div className="flex items-end gap-2 min-w-[500px] h-48">{months.map((n,i)=><div key={i} className="flex-1 flex flex-col justify-end items-center h-full" title={n+' '+unit}><span className="text-[10px]">{n||''}</span><div className="bg-accent rounded-t w-full" style={{height:Math.max(1,n/max*150)}}/><span className="text-[10px]">{['Янв','Фев','Мар','Апр','Май','Июн','Июл','Авг','Сен','Окт','Ноя','Дек'][i]}</span></div>)}</div></div></section><div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">{books.map(b=>{const read=sessions.filter(s=>s.book_id===b.id).reduce((a,s)=>a+Number(s.units_read),0);const pct=b.total_units?Math.min(100,Math.round(read/b.total_units*100)):0;return <article className="card space-y-3" key={b.id}><button className="flex items-start gap-3 text-left w-full" onClick={()=>openBook(b)}>{b.cover_url?<img className="w-24 h-32 object-cover rounded-lg" src={b.cover_url} alt={b.title}/>:<div className="w-24 h-32 shrink-0 rounded-lg bg-surface-muted grid place-items-center text-xs text-ink-muted">Обложка</div>}<div className="min-w-0"><h2>{b.title}</h2><p className="text-xs text-ink-muted">{b.author}</p><span className="badge mt-2">{bookStatuses.find(([k])=>k===b.status)?.[1]}</span></div></button><div className="h-2 bg-surface-muted rounded-full"><div className="bg-accent h-full rounded-full" style={{width:pct+'%'}}/></div><div className="flex justify-between text-xs"><span>{read}/{b.total_units} {b.format==='audio'?'мин':'стр.'}</span><b>{pct}%</b></div><button className="btn-secondary w-full" onClick={()=>openSession(b.id)}>+ Прочитано</button></article>})}</div>{editor&&<Editor title={editor==='book'?(editing?'Редактировать книгу':'Новая книга'):'Запись прочитанного'} onClose={()=>setEditor(null)} onSave={save}><FieldSet fields={editor==='book'?fields:[{key:'book_id',label:'Книга',search:books.map(b=>({id:b.id,name:b.title}))},{key:'session_date',label:'Дата',type:'date',required:true},{key:'units_read',label:books.find(b=>b.id===v.book_id)?.format==='audio'?'Прослушано (мин)':'Прочитано (стр.)',type:'number',min:1,step:'1',required:true},{key:'location',label:'Место'},{key:'note',label:'Заметка',type:'textarea'}]} values={v} set={set}/>{editor==='book'&&v.cover_url&&<img className="max-h-44 rounded-lg" src={v.cover_url} alt="Предпросмотр обложки"/>}</Editor>}</Layout>;
 };
 
 function pearson(xs: number[], ys: number[]): number | null {
