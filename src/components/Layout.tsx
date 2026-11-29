@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Menu, X, RefreshCw, Square, Wifi, WifiOff, LogOut, Monitor, Sparkles } from 'lucide-react';
+import { Menu, X, RefreshCw, Square, Wifi, WifiOff, LogOut } from 'lucide-react';
 import { db, upsertLocal } from '../lib/db';
 import { SearchSelect } from './SearchSelect';
 import { APP_TABS, TabKey, AccountingTime } from '../types/models';
@@ -118,8 +118,8 @@ export const Layout: React.FC<LayoutProps> = ({
           >
             <Menu className="w-4 h-4" />
           </button>
-          <button type="button" onClick={()=>onSelectTab('dashboard')} className="lm-brand" title="На главную"><span className="lm-brand-mark"><Monitor size={21}/></span>Life Manager <Sparkles size={14}/></button>
-          <select className="input lm-module-select py-2 text-sm font-medium" value={activeTab} onChange={e=>{onSelectTab(e.target.value as TabKey);setDrawerOpen(false);}} aria-label="Выбор модуля">{APP_TABS.map(t=><option key={t.key} value={t.key}>{t.group}: {t.key==='time'?'Трекер времени':t.key==='finances'?'Трекер финансов':t.label}</option>)}</select>
+          <button type="button" onClick={()=>onSelectTab('dashboard')} className="lm-brand" title="На главную">LIFE OS</button>
+          <select className="input lm-module-select py-2 text-sm font-medium" value={activeTab} onChange={e=>{onSelectTab(e.target.value as TabKey);setDrawerOpen(false);}} aria-label="Выбор модуля">{APP_TABS.map(t=><option key={t.key} value={t.key}>{t.key==='time'?'Трекер времени':t.key==='finances'?'Трекер финансов':t.key==='tasks'?'Задачи':t.label}</option>)}</select>
         </div>
 
         {/* Компактный виджет активного таймера */}

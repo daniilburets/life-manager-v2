@@ -51,12 +51,8 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
     return map;
   }, [timeLogs]);
 
-  const filtered = useMemo(() => {
-    return tasks
-      .filter((t) => {
-        if (sphereFilter && t.sphere_id !== sphereFilter) return false;
-        if (projectFilter && t.project_id !== projectFilter) return false;
-        switch (statusPreset) {
+  function matchesStatus(t:Task,preset:StatusPreset){
+        switch (preset) {
           case 'actual':
             return Boolean(t.planned_date) && ['ЗАПЛАНИРОВАННО', 'В ПРОЦЕССЕ'].includes(t.status);
           case 'planned':
@@ -72,6 +68,15 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
           default:
             return true;
         }
+  }
+  const statusOptions: [StatusPreset,string][]=[['actual','Актуальные'],['planned','Запланированные'],['inbox','Входящие (без даты)'],['in_progress','В процессе'],['done','Выполненные'],['failed','Не выполненные'],['all','Все']];
+  const scopedTasks=tasks.filter(t=>(!sphereFilter||t.sphere_id===sphereFilter)&&(!projectFilter||t.project_id===projectFilter));
+  const filtered = useMemo(() => {
+    return tasks
+      .filter((t) => {
+        if (sphereFilter && t.sphere_id !== sphereFilter) return false;
+        if (projectFilter && t.project_id !== projectFilter) return false;
+        return matchesStatus(t,statusPreset);
       })
       .sort((a, b) => {
         const dir = sortDirection === 'asc' ? 1 : -1;
@@ -184,34 +189,11 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
             const sp = spheres.find((s) => s.id === t.sphere_id);
             const pr = projects.find((p) => p.id === t.project_id);
             const hrs = hoursByTask[t.id] || 0;
-            return (
-              <div
-                key={t.id}
-                className={`border p-2.5 flex flex-wrap items-center gap-2 text-xs ${
-                  isOverdue ? 'border-red-600 bg-red-50/40' : 'border-border bg-white'
-                }`}
-              >
-                <input type="checkbox" checked={t.status === 'ВЫПОЛНЕНО'} onChange={() => quickComplete(t)} />
-                <span className={`font-medium flex-1 min-w-[180px] ${t.status === 'ВЫПОЛНЕНО' ? 'line-through text-ink-muted' : ''}`}>
-                  {t.title}
-                </span>
-                <span className="badge font-mono">{t.priority}</span>
-                {sp && <span className="badge">{sp.name}</span>}
-                {pr && <span className="badge">{pr.name}</span>}
-                {t.planned_date && (
-                  <span className="badge font-mono">
-                    {t.planned_date}{t.start_time ? ` ${t.start_time.slice(0, 5)}` : ''}
-                  </span>
-                )}
-                {hrs > 0 && <span className="badge font-mono">{hrs.toFixed(1)}ч</span>}
-                <div className="flex items-center gap-1">
-                  <button className="btn-ghost p-1" onClick={() => openEdit(t)} title="Редактировать"><Edit2 className="w-3.5 h-3.5" /></button>
-                  <button className="btn-ghost p-1" onClick={() => navigator.clipboard?.writeText(t.title)} title="Копировать"><Copy className="w-3.5 h-3.5" /></button>
-                  <button className="btn-ghost p-1" onClick={() => quickReschedule(t)} title="Перенести"><CalendarClock className="w-3.5 h-3.5" /></button>
-                  <button className="btn-ghost p-1" onClick={() => softDeleteLocal('task', t.id)} title="Удалить"><Trash2 className="w-3.5 h-3.5" /></button>
-                </div>
-              </div>
-            );
+    return <div key={t.id} className={'rounded-lg px-3 py-2.5 space-y-1.5 '+(isOverdue?'bg-red-50':'bg-white')}>
+      <div className="flex items-center gap-2"><input type="checkbox" className="shrink-0" aria-label="Выполнено" checked={t.status==='ВЫПОЛНЕНО'} onChange={()=>quickComplete(t)}/><span className={'flex-1 min-w-0 break-words text-base font-medium '+(t.status==='ВЫПОЛНЕНО'?'line-through text-ink-muted':'')}>{t.title}</span><div className="flex items-center shrink-0 gap-0.5">
+      <button className="btn-ghost p-1.5" onClick={()=>openEdit(t)} title="Редактировать"><Edit2 size={19}/></button><button className="btn-ghost p-1.5" onClick={()=>navigator.clipboard?.writeText(t.title)} title="Копировать"><Copy size={19}/></button><button className="btn-ghost p-1.5" onClick={()=>quickReschedule(t)} title="Перенести"><CalendarClock size={19}/></button><button className="btn-ghost p-1.5" onClick={()=>softDeleteLocal('task',t.id)} title="Удалить"><Trash2 size={19}/></button></div></div>
+      <div className="flex flex-wrap items-center gap-1 pl-6 lm-task-chips"><span className="badge">{t.priority}</span>{sp&&<span className="badge">{sp.name}</span>}{pr&&<span className="badge">{pr.name}</span>}{t.planned_date&&<span className="badge">{t.planned_date}{t.start_time?' '+t.start_time.slice(0,5):''}</span>}{hrs>0&&<span className="badge">{hrs.toFixed(1)} ч</span>}</div>
+    </div>;
 
   }
 
@@ -238,15 +220,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
 
       <div>
         <p className="font-semibold uppercase text-ink-muted mb-1">Статусы</p>
-        <select className="input text-xs" value={statusPreset} onChange={(e) => setStatusPreset(e.target.value as StatusPreset)}>
-          <option value="actual">Актуальные</option>
-          <option value="planned">Запланированные</option>
-          <option value="inbox">Входящие (без даты)</option>
-          <option value="in_progress">В процессе</option>
-          <option value="done">Выполненные</option>
-          <option value="failed">Не выполненные</option>
-          <option value="all">Все</option>
-        </select>
+        <div className="space-y-1">{statusOptions.map(([key,label])=><button type="button" key={key} aria-pressed={statusPreset===key} className={(statusPreset===key?'btn-primary':'btn-secondary')+' w-full justify-between text-left gap-2'} onClick={()=>setStatusPreset(key)}><span>{label}</span><span className="lm-status-count">{scopedTasks.filter(t=>matchesStatus(t,key)).length}</span></button>)}</div>
       </div>
 
       <div>

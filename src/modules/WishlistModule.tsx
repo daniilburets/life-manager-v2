@@ -33,8 +33,8 @@ export const WishlistModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   });
 
   const items = useLiveQuery(() => db.wishlist.filter((w) => !w.is_deleted).toArray(), [], []);
-  const accounts=useLiveQuery(()=>db.accounts.filter(a=>!a.is_deleted).toArray(),[],[]);
-  const wishAccounts=accounts.filter(a=>a.name.toLowerCase().includes('wish'));
+  const accounts=useLiveQuery(()=>db.accounts.filter(a=>!a.is_deleted&&!a.is_archived).toArray(),[],[]);
+  const wishAccounts=accounts.filter(a=>a.name.trim().toLowerCase().replace(/[\s‐‑–—-]+/g,'')==='ozonкарта');
   const wishTotal=wishAccounts.reduce((sum,a)=>sum+Number(a.balance)*Number(a.fx_rate_to_rub||1),0);
   function openWish(item?:WishlistItem){
     setEditing(item||null);
