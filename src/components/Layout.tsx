@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Menu, X, RefreshCw, Square, Wifi, WifiOff, LogOut } from 'lucide-react';
+import { Menu, X, RefreshCw, Square, Wifi, WifiOff, LogOut, LayoutDashboard, ListTodo, Clock, Folder, Layers, CalendarDays, Heart, Wallet, Gift, Package, Archive, Utensils, Refrigerator, BookOpen, ChartNoAxesCombined, SlidersHorizontal, Gem, Star, ChevronRight } from 'lucide-react';
 import { db, upsertLocal } from '../lib/db';
 import { SearchSelect } from './SearchSelect';
 import { APP_TABS, TabKey, AccountingTime } from '../types/models';
@@ -52,6 +52,7 @@ export const Layout: React.FC<LayoutProps> = ({
     });setTimerDraft(null);}catch(e){setTimerError(e instanceof Error?e.message:String(e));}finally{setTimerSaving(false);}
   }
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [toolsOpen,setToolsOpen]=useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [tick, setTick] = useState(Date.now());
 
@@ -104,92 +105,35 @@ export const Layout: React.FC<LayoutProps> = ({
     ? Math.max(0, Math.floor((tick - Date.parse(activeTimer.started_at)) / 1000))
     : 0;
 
-  const moduleControls=<div className="lm-module-controls"><p className="lm-kicker mb-3">Инструменты модуля</p>{sidebarContent}</div>;
+  const labels:Record<TabKey,string>={dashboard:'Главная',tasks:'Задачи',time:'Трекер времени',projects:'Проекты',microspheres:'Микросферы',day:'День и привычки',mood:'Настроение',finances:'Трекер финансов',wishlist:'Wish-лист',inventory:'Инвентарь',consumables:'Расходники',food_diary:'Дневник питания',food_stock:'Запасы продуктов',products:'Справочник продуктов',reading:'Чтение',correlations:'Корреляции'};
+  const icons={dashboard:LayoutDashboard,tasks:ListTodo,time:Clock,projects:Folder,microspheres:Layers,day:CalendarDays,mood:Heart,finances:Wallet,wishlist:Gift,inventory:Package,consumables:Archive,food_diary:Utensils,food_stock:Refrigerator,products:BookOpen,reading:BookOpen,correlations:ChartNoAxesCombined};
+  function selectModule(key:TabKey){onSelectTab(key);setDrawerOpen(false);setToolsOpen(false);}
+  const navigation=<><button type="button" className="lm-brand" onClick={()=>selectModule('dashboard')} title="На главную">LIFE<span>OS</span></button><nav className="lm-nav" aria-label="Подсистемы">{APP_TABS.map((tab,i)=>{const Icon=icons[tab.key];return <React.Fragment key={tab.key}>{(i===0||APP_TABS[i-1].group!==tab.group)&&<p className="lm-nav-group">{tab.group}</p>}<button type="button" aria-current={activeTab===tab.key?'page':undefined} onClick={()=>selectModule(tab.key)}><Icon size={18} strokeWidth={1.7}/><span>{labels[tab.key]}</span>{activeTab===tab.key&&<ChevronRight className="lm-nav-arrow" size={15}/>}</button></React.Fragment>})}</nav><div className="lm-nav-footer"><span className={isOnline?'lm-online-dot':'lm-offline-dot'}/>{isOnline?'В сети':'Офлайн'}{pendingCount>0&&<span> · {pendingCount} в очереди</span>}</div></>;
   return (
-    <div className="lm-shell min-h-screen flex flex-col bg-surface text-ink safe-top safe-bottom">
-      {/* Верхняя панель (Header § 3.1) */}
-      <header className="lm-header sticky top-0 z-30 border-b px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="md:hidden btn-ghost p-1.5 border border-border"
-            onClick={() => setDrawerOpen(true)}
-            aria-label="Открыть меню"
-          >
-            <Menu className="w-4 h-4" />
-          </button>
-          <button type="button" onClick={()=>onSelectTab('dashboard')} className="lm-brand" title="На главную">LIFE OS</button>
-          <select className="input lm-module-select py-2 text-sm font-medium" value={activeTab} onChange={e=>{onSelectTab(e.target.value as TabKey);setDrawerOpen(false);}} aria-label="Выбор модуля">{APP_TABS.map(t=><option key={t.key} value={t.key}>{t.key==='time'?'Трекер времени':t.key==='finances'?'Трекер финансов':t.key==='tasks'?'Задачи':t.label}</option>)}</select>
+    <div className="lm-shell min-h-screen bg-surface text-ink safe-top safe-bottom">
+      <aside className="lm-sidebar hidden md:flex" aria-label="Основная навигация">{navigation}</aside>
+      {drawerOpen&&<div className="fixed inset-0 z-40 md:hidden"><button type="button" className="absolute inset-0 bg-black/50" aria-label="Закрыть меню" onClick={()=>setDrawerOpen(false)}/><aside className="lm-sidebar lm-mobile-nav"><button type="button" className="lm-nav-close" aria-label="Закрыть меню" onClick={()=>setDrawerOpen(false)}><X size={20}/></button>{navigation}</aside></div>}
+      <div className="lm-workspace">
+        <header className="lm-header sticky top-0 z-30">
+          <div className="lm-header-main">
+            <div className="flex items-center gap-2 min-w-0"><button type="button" className="md:hidden btn-ghost" aria-label="Открыть меню" onClick={()=>setDrawerOpen(true)}><Menu size={23}/></button><select className="input lm-module-select" value={activeTab} onChange={e=>selectModule(e.target.value as TabKey)} aria-label="Выбор модуля">{APP_TABS.map(t=><option key={t.key} value={t.key}>{labels[t.key]}</option>)}</select></div>
+            <div className="flex items-center gap-2"><button type="button" className="btn-secondary lm-tools-toggle" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)}><SlidersHorizontal size={17}/> <span>Инструменты</span></button><button type="button" onClick={onManualSync} className="btn-ghost" title={isOnline?'Синхронизировать с Supabase':'Офлайн-режим'} aria-label="Синхронизировать">{isOnline?<Wifi size={16}/>:<WifiOff size={16}/>}<RefreshCw size={16} className={syncing?'animate-spin':''}/>{pendingCount>0&&<span>{pendingCount}</span>}</button>{onSignOut&&<button type="button" onClick={onSignOut} className="btn-ghost" title="Выйти" aria-label="Выйти"><LogOut size={18}/></button>}</div>
+          </div>
+          <div className="lm-header-data">
+            <div className="lm-metrics">
+              <div className="lm-metric"><span>Опыт · XP</span><b><Star size={15}/>{metricVal('xp')}</b></div>
+              <div className="lm-metric"><span>Сапфиры</span><b><Gem size={15}/>{metricVal('sapphires')}</b></div>
+              <div className="lm-metric"><span>Баланс</span><b>{metricVal('money')}</b></div>
+              <div className="lm-metric"><span>Физ. здоровье</span><b>{metricVal('physical_health')}</b></div>
+              <div className="lm-metric"><span>Псих. здоровье</span><b>{metricVal('mental_health')}</b></div>
+            </div>
+            {activeTimer&&<div className="lm-header-timer"><span className="lm-timer-dot"/><button type="button" className="text-left min-w-0" title="Редактировать таймер" onClick={()=>openTimer(activeTimer)}><span className="block truncate text-xs">{activeTimer.description||'Без названия'}</span><b className="tabular-nums">{formatDuration(elapsedSec)}</b></button><button type="button" onClick={stopActiveTimer} className="btn-ghost" title="Стоп" aria-label="Остановить таймер"><Square size={16}/></button></div>}
+          </div>
+        </header>
+        <div className="lm-content-layout">
+          <main className="lm-main">{children}</main>
+          {toolsOpen&&<section className="lm-tools-panel" aria-label="Инструменты модуля"><div className="lm-tools-heading"><h2>Инструменты</h2><button type="button" className="btn-ghost" aria-label="Закрыть инструменты" onClick={()=>setToolsOpen(false)}><X size={19}/></button></div>{sidebarContent}</section>}
         </div>
-
-        {/* Компактный виджет активного таймера */}
-        {activeTimer && (
-          <div className="flex items-center gap-2 border border-ink bg-surface-muted px-2.5 py-1 text-xs">
-            <span className="inline-block w-2 h-2 bg-ink animate-pulse" />
-            <button type="button" className="flex items-center gap-2 text-left" title="Редактировать таймер" onClick={()=>openTimer(activeTimer)}><span className="max-w-[140px] truncate font-medium">{activeTimer.description||'Без названия'}</span><span className="font-mono font-semibold">{formatDuration(elapsedSec)}</span></button>
-            <button type="button" onClick={stopActiveTimer} className="btn-primary px-1.5 py-0.5 text-xs" title="Стоп">
-              <Square className="w-3 h-3" />
-            </button>
-          </div>
-        )}
-
-        {/* 5 активных метрик MVP (§ 2.2) + Статус синхронизации */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="lm-metrics flex flex-wrap items-center gap-2 text-xs font-mono border px-3 py-2">
-            <span title="Опыт">XP: <b>{metricVal('xp')}</b></span>
-            <span className="text-border">|</span>
-            <span title="Сапфиры">💎 <b>{metricVal('sapphires')}</b></span>
-            <span className="text-border">|</span>
-            <span title="Деньги (все счета в RUB)">₽ <b>{metricVal('money')}</b></span>
-            <span className="text-border hidden lg:inline">|</span>
-            <span className="hidden lg:inline" title="Физическое здоровье">Физ: <b>{metricVal('physical_health')}</b></span>
-            <span className="text-border hidden lg:inline">|</span>
-            <span className="hidden lg:inline" title="Психическое здоровье">Псих: <b>{metricVal('mental_health')}</b></span>
-          </div>
-
-          <button
-            type="button"
-            onClick={onManualSync}
-            className="btn-secondary px-2 py-1 text-xs"
-            title={isOnline ? 'Синхронизировать с Supabase' : 'Офлайн-режим'}
-          >
-            {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            {pendingCount > 0 && <span className="font-mono">({pendingCount})</span>}
-          </button>
-
-          {onSignOut && (
-            <button type="button" onClick={onSignOut} className="btn-ghost p-1.5" title="Выйти">
-              <LogOut className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      </header>
-
-      <div className="flex-1 flex min-h-0">
-        {/* Десктопная боковая панель */}
-        <aside className="lm-sidebar hidden md:flex md:w-60 lg:w-64 shrink-0 flex-col p-3 m-3 mr-0 self-start sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto gap-3">
-          {moduleControls}
-        </aside>
-
-        {/* Мобильный Drawer (< 768px) */}
-        {drawerOpen && (
-          <div className="fixed inset-0 z-40 flex md:hidden">
-            <div className="fixed inset-0 bg-black/40" onClick={() => setDrawerOpen(false)} />
-            <aside className="relative z-50 w-72 max-w-[85vw] bg-white border-r border-ink p-3 overflow-y-auto flex flex-col gap-3">
-              <div className="flex items-center justify-between border-b border-border pb-2">
-                <span className="text-xs font-semibold uppercase tracking-wider">Панель модуля</span>
-                <button type="button" onClick={() => setDrawerOpen(false)} className="btn-ghost p-1">
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-                  {moduleControls}
-            </aside>
-          </div>
-        )}
-
-        {/* Основная рабочая область */}
-        <main className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-5">{children}</main>
       </div>
       {timerDraft&&<div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"><form onSubmit={saveTimer} className="card w-full max-w-lg space-y-3 max-h-[90vh] overflow-y-auto"><h2 className="font-semibold">Редактировать активный таймер</h2><label>Описание<input required className="input" value={timerDraft.description} onChange={e=>setTimerDraft({...timerDraft,description:e.target.value})}/></label><SearchSelect options={spheres} value={timerDraft.sphere} placeholder="Сфера жизни" onChange={id=>setTimerDraft({...timerDraft,sphere:id,project:projects.find(p=>p.id===timerDraft.project)?.sphere_id===id?timerDraft.project:''})}/><SearchSelect options={projects.filter(p=>!timerDraft.sphere||p.sphere_id===timerDraft.sphere)} value={timerDraft.project} placeholder="Проект" onChange={id=>setTimerDraft({...timerDraft,project:id,sphere:projects.find(p=>p.id===id)?.sphere_id||timerDraft.sphere})}/><label>Начало<input required type="datetime-local" step="1" className="input" value={timerDraft.start} onChange={e=>setTimerDraft({...timerDraft,start:e.target.value})}/></label>{timerError&&<p role="alert" className="text-red-700">{timerError}</p>}<div className="flex justify-end gap-2"><button type="button" disabled={timerSaving} className="btn-secondary" onClick={()=>setTimerDraft(null)}>Отмена</button><button disabled={timerSaving} className="btn-primary">Сохранить</button></div></form></div>}
     </div>
