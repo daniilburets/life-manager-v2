@@ -234,7 +234,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
                             <p className="font-medium">{ms.name}</p>
                             <p className="text-ink-muted font-mono">Задач: {msTasks} · {msHours.toFixed(1)}ч</p>
                           </div>
-                          <div className="flex items-center gap-2"><span className="w-3 h-3 border border-ink" style={{ backgroundColor: ms.color_hex || '#222' }} /><button type="button" className="btn-ghost p-1" title="Редактировать микросферу" aria-label="Редактировать микросферу" onClick={() => openEdit(ms)}><Edit2 className="w-3.5 h-3.5" /></button></div>
+                          <div className="flex items-center gap-2"><input type="color" aria-label={"Цвет "+ms.name} title="Изменить цвет" className="lm-sphere-color" value={/^#[0-9a-fA-F]{6}$/.test(ms.color_hex||"")?ms.color_hex!:"#222222"} onChange={e=>{void upsertLocal("projects",{...ms,color_hex:e.target.value});}}/><button type="button" className="btn-ghost p-1" title="Редактировать микросферу" aria-label="Редактировать микросферу" onClick={() => openEdit(ms)}><Edit2 className="w-3.5 h-3.5" /></button></div>
                         </div>
                       );
                     })}
@@ -300,7 +300,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
           <h2 className="text-base font-semibold mb-3">{editing ? (isProject ? 'Редактировать проект' : 'Редактировать микросферу') : (isProject ? 'Новый проект' : 'Новая микросфера')}</h2>
           <div className={editing ? 'grid grid-cols-1 md:grid-cols-2 gap-4' : ''}>
           <form onSubmit={saveItem} className="space-y-3">
-            <input className="input lm-project-name" required placeholder="Название" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <textarea rows={2} className="input lm-project-name resize-y" required placeholder="Название" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             <SearchSelect options={spheres} value={form.sphere_id} onChange={id=>setForm({...form,sphere_id:id})} placeholder="Выберите сферу"/>
             {isProject && (
               <>
