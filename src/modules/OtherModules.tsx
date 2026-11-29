@@ -1,77 +1,37 @@
 import React, { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Wrench, Download } from 'lucide-react';
+import { SearchSelect } from '../components/SearchSelect';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal } from '../lib/db';
-import { todayISO } from '../types/models';
+import { todayISO, InventoryItem, ProductDirectory, FoodStock, FoodDiary, Book, ReadingSession } from '../types/models';
 import type { ShellProps } from '../types/shell';
 
-export const InventoryModule: React.FC<{ shell: ShellProps; consumablesOnly?: boolean }> = ({ shell, consumablesOnly }) => {
-  const items = useLiveQuery(
-    () => db.inventory_items.filter((i) => !i.is_deleted && (consumablesOnly ? i.is_consumable : true)).toArray(),
-    [consumablesOnly],
-    []
-  );
-
-  async function quickAdd() {
-    const raw = prompt('Быстрый ввод (формат: Предмет x2 или просто название):');
-    if (!raw?.trim()) return;
-    const match = raw.trim().match(/^(.+?)\s*[xх]\s*(\d+)$/i);
-    const name = match ? match[1].trim() : raw.trim();
-    const qty = match ? Number(match[2]) : 1;
-    await upsertLocal('inventory_items', {
-      name,
-      quantity: qty,
-      unit: 'шт',
-      status: 'in_use',
-      is_consumable: Boolean(consumablesOnly),
-      min_stock_threshold: consumablesOnly ? 1 : 0,
-      tags: [],
-    });
-  }
-
-  async function sendToMaintenance(itemName: string) {
-    await upsertLocal('task', {
-      title: `Провести техническое обслуживание ${itemName}`,
-      status: 'ЗАПЛАНИРОВАННО',
-      planned_date: todayISO(),
-      priority: 'P3',
-    });
-    alert('Задача на ТО создана в трекере задач.');
-  }
-
-  const sidebar = (
-    <div className="space-y-2 text-xs">
-      <button className="btn-primary w-full" onClick={quickAdd}>
-        <Plus className="w-3.5 h-3.5" /> {consumablesOnly ? 'Добавить расходник' : 'Быстрый вброс вещи'}
-      </button>
-    </div>
-  );
-
-  return (
-    <Layout {...shell} sidebarContent={sidebar}>
-      <h1 className="text-lg font-semibold mb-3">{consumablesOnly ? 'Учет расходников' : 'Склад / Инвентарь'}</h1>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-        {items.map((item) => (
-          <div key={item.id} className={`card space-y-2 ${item.is_consumable && item.quantity <= item.min_stock_threshold ? 'border-red-600' : ''}`}>
-            <div className="flex justify-between">
-              <span className="font-semibold text-sm">{item.name}</span>
-              <span className="badge font-mono">{item.quantity} {item.unit}</span>
-            </div>
-            <div className="flex gap-1.5">
-              <button className="btn-secondary px-2 py-0.5" onClick={() => upsertLocal('inventory_items', { ...item, quantity: Math.max(0, item.quantity - 1) })}>-1</button>
-              <button className="btn-secondary px-2 py-0.5" onClick={() => upsertLocal('inventory_items', { ...item, quantity: item.quantity + 1 })}>+1</button>
-              {!consumablesOnly && (
-                <button className="btn-secondary ml-auto text-xs" onClick={() => sendToMaintenance(item.name)}>
-                  <Wrench className="w-3 h-3" /> На ТО
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-    </Layout>
-  );
+type Field = {key:string;label:string;type?:string;options?:[string,string][];required?:boolean;min?:number;max?:number;step?:string;search?:{id:string;name:string}[]};
+function FieldSet({fields,values,set}:{fields:Field[];values:Record<string,string>;set:(key:string,value:string)=>void}){
+  return <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{fields.map(f=><label key={f.key} className="block text-xs space-y-1"><span>{f.label}</span>{f.search?<SearchSelect options={f.search} value={values[f.key]||''} onChange={v=>set(f.key,v)} placeholder={f.label}/>:f.options?<select className="input" value={values[f.key]||''} required={f.required} onChange={e=>set(f.key,e.target.value)}>{f.options.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>:f.type==='textarea'?<textarea className="input" rows={2} value={values[f.key]||''} onChange={e=>set(f.key,e.target.value)}/>:<input className="input" type={f.type||'text'} min={f.min} max={f.max} step={f.step} required={f.required} value={values[f.key]||''} onChange={e=>set(f.key,e.target.value)}/>}</label>)}</div>;
+}
+function Editor({title,children,onClose,onSave}:{title:string;children:React.ReactNode;onClose:()=>void;onSave:(e:React.FormEvent)=>void}){
+ return <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"><form className="card w-full max-w-2xl max-h-[90vh] overflow-y-auto space-y-4" onSubmit={onSave}><div className="flex justify-between items-center"><h2>{title}</h2><button type="button" className="btn-ghost" onClick={onClose} aria-label="Закрыть">×</button></div>{children}<div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={onClose}>Отмена</button><button className="btn-primary">Сохранить</button></div></form></div>;
+}
+function strings(obj:Record<string,unknown>){return Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,Array.isArray(v)?v.join(', '):String(v??'')]));}
+function localDate(d=new Date()){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');}
+const numeric=(v:string|undefined)=>v==null||v===''?null:Number(v);
+const invStatus:[string,string][]=[['in_use','Используется'],['in_storage','На хранении'],['packed','Упаковано'],['in_transit','В пути'],['unpacked','Распаковано'],['lent_out','Одолжено'],['in_repair','В ремонте'],['to_sell','На продажу'],['discarded','Списано']];
+export const InventoryModule:React.FC<{shell:ShellProps;consumablesOnly?:boolean}>=({shell,consumablesOnly})=>{
+ const items=useLiveQuery(()=>db.inventory_items.filter(i=>!i.is_deleted&&(!consumablesOnly||i.is_consumable)).toArray(),[consumablesOnly],[]);
+ const locations=useLiveQuery(()=>db.storage_locations.filter(x=>!x.is_deleted).toArray(),[],[]);
+ const spheres=useLiveQuery(()=>db.sphere_of_life.filter(x=>!x.is_deleted).toArray(),[],[]);
+ const projects=useLiveQuery(()=>db.projects.filter(x=>!x.is_deleted).toArray(),[],[]);
+ const receipts=useLiveQuery(()=>db.receipts.filter(x=>!x.is_deleted).toArray(),[],[]);
+ const [view,setView]=useState('cards');const [edit,setEdit]=useState<InventoryItem|null|undefined>(undefined);const [v,setV]=useState<Record<string,string>>({});
+ function open(item?:InventoryItem){setEdit(item||null);setV({quantity:'1',unit:'шт',status:'in_use',is_consumable:String(Boolean(consumablesOnly)),min_stock_threshold:'0',...strings((item||{}) as unknown as Record<string,unknown>)});}
+ const fields:Field[]=[{key:'name',label:'Название',required:true},{key:'quantity',label:'Количество',type:'number',min:0,step:'.01',required:true},{key:'unit',label:'Единица',required:true},{key:'status',label:'Статус',options:invStatus},{key:'category',label:'Категория'},{key:'location_id',label:'Место хранения',search:locations},{key:'sphere_id',label:'Сфера',search:spheres},{key:'project_id',label:'Проект',search:projects.filter(p=>!v.sphere_id||p.sphere_id===v.sphere_id)},{key:'usage_frequency',label:'Частота использования'},{key:'importance_level',label:'Важность',type:'number',min:0,step:'1'},{key:'color',label:'Цвет'},{key:'model',label:'Модель'},{key:'purchase_price',label:'Цена покупки',type:'number',min:0,step:'.01'},{key:'purchase_date',label:'Дата покупки',type:'date'},{key:'lifespan_months',label:'Срок службы (мес.)',type:'number',min:0,step:'1'},{key:'dimensions',label:'Габариты'},{key:'weight_kg',label:'Вес (кг)',type:'number',min:0,step:'.001'},{key:'specs_description',label:'Характеристики',type:'textarea'},{key:'last_maintenance_date',label:'Последнее ТО',type:'date'},{key:'maintenance_interval_days',label:'Интервал ТО (дни)',type:'number',min:0,step:'1'},{key:'warranty_until',label:'Гарантия до',type:'date'},{key:'is_consumable',label:'Расходник',options:[['false','Нет'],['true','Да']]},{key:'min_stock_threshold',label:'Минимальный запас',type:'number',min:0,step:'.01'},{key:'lent_to',label:'Кому одолжено'},{key:'photo_url',label:'Ссылка на фото',type:'url'},{key:'receipt_id',label:'Чек',search:receipts.map(r=>({id:r.id,name:r.store_name+' · '+r.purchased_at.slice(0,10)}))},{key:'tags',label:'Теги через запятую'}];
+ async function save(e:React.FormEvent){e.preventDefault();if(!v.name?.trim())return;const data:Record<string,unknown>={...(edit||{})};for(const f of fields)data[f.key]=f.type==='number'?numeric(v[f.key]):v[f.key]||null;Object.assign(data,{name:v.name.trim(),quantity:Number(v.quantity),is_consumable:v.is_consumable==='true',min_stock_threshold:Number(v.min_stock_threshold||0),tags:(v.tags||'').split(',').map(x=>x.trim()).filter(Boolean)});await upsertLocal('inventory_items',data);setEdit(undefined);}
+ async function maintenance(item:InventoryItem){await upsertLocal('task',{title:'Провести техническое обслуживание '+item.name,status:'ЗАПЛАНИРОВАННО',planned_date:todayISO(),priority:'P3',sphere_id:item.sphere_id||null,project_id:item.project_id||null});}
+ const actions=(item:InventoryItem)=><div className="flex flex-wrap gap-1"><button className="btn-secondary" onClick={()=>upsertLocal('inventory_items',{...item,quantity:Math.max(0,Number(item.quantity)-1)})}>−1</button><button className="btn-secondary" onClick={()=>upsertLocal('inventory_items',{...item,quantity:Number(item.quantity)+1})}>+1</button><button className="btn-ghost" onClick={()=>open(item)}>Правка</button>{!consumablesOnly&&<button className="btn-ghost" onClick={()=>maintenance(item)}><Wrench size={14}/> ТО</button>}</div>;
+ const controls=<div className="space-y-2"><button className="btn-primary w-full" onClick={()=>open()}>Добавить вещь</button><button className="btn-secondary w-full" onClick={()=>setView(view==='cards'?'table':'cards')}>{view==='cards'?'Таблица':'Карточки'}</button></div>;
+ return <Layout {...shell} sidebarContent={controls}><div className="flex flex-wrap justify-between items-center gap-2"><h1>{consumablesOnly?'Расходники':'Инвентарь'}</h1><div className="flex gap-2"><button className="btn-secondary" onClick={()=>setView(view==='cards'?'table':'cards')}>{view==='cards'?'Таблица':'Карточки'}</button><button className="btn-primary" onClick={()=>open()}>Добавить вещь</button></div></div>{view==='table'?<div className="card overflow-x-auto"><table className="w-full text-xs"><thead><tr>{['Название','Количество','Категория','Место','Статус','Цена','Действия'].map(x=><th key={x} className="text-left">{x}</th>)}</tr></thead><tbody>{items.map(i=><tr key={i.id}><td><button onClick={()=>open(i)}>{i.name}</button></td><td>{i.quantity} {i.unit}</td><td>{i.category}</td><td>{locations.find(l=>l.id===i.location_id)?.name}</td><td>{invStatus.find(([x])=>x===i.status)?.[1]}</td><td>{i.purchase_price??'—'}</td><td>{actions(i)}</td></tr>)}</tbody></table></div>:<div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">{items.map(i=><div className="card space-y-3" key={i.id}>{(i as any).photo_url&&<img src={(i as any).photo_url} alt={i.name} className="w-full h-36 object-cover rounded-xl"/>}<button className="text-left font-semibold" onClick={()=>open(i)}>{i.name}</button><p className="text-xl font-bold">{i.quantity} {i.unit}</p><p className="text-xs text-ink-muted">{i.category||''} · {invStatus.find(([x])=>x===i.status)?.[1]}</p>{actions(i)}</div>)}</div>}{edit!==undefined&&<Editor title={edit?'Редактировать вещь':'Новая вещь'} onClose={()=>setEdit(undefined)} onSave={save}><FieldSet fields={fields} values={v} set={(k,val)=>setV(old=>({...old,[k]:val,...(k==='sphere_id'?{project_id:''}:k==='project_id'&&val?{sphere_id:projects.find(p=>p.id===val)?.sphere_id||old.sphere_id}:{})}))}/></Editor>}</Layout>;
 };
 
 export const NutritionModule: React.FC<{ shell: ShellProps; sub: 'diary' | 'stock' | 'products' }> = ({ shell, sub }) => {
