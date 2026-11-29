@@ -100,76 +100,17 @@ function pearson(xs: number[], ys: number[]): number | null {
   return den === 0 ? null : Number((num / den).toFixed(3));
 }
 
-export const CorrelationsModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
-  const [periodDays, setPeriodDays] = useState(90);
-  const bio = useLiveQuery(() => db.daily_biometrics.filter((b) => !b.is_deleted).toArray(), [], []);
-  const moods = useLiveQuery(() => db.mood_logs.filter((m) => !m.is_deleted).toArray(), [], []);
-
-  const rows = bio.map((b) => {
-    const dayMoods = moods.filter((m) => m.logged_at.startsWith(b.log_date));
-    const avgMood = dayMoods.length ? dayMoods.reduce((a, m) => a + m.mood_score, 0) / dayMoods.length : null;
-    const avgEnergy = dayMoods.length ? dayMoods.reduce((a, m) => a + m.energy_score, 0) / dayMoods.length : null;
-    return { date: b.log_date, sleep: b.sleep_hours ?? null, steps: b.steps ?? null, mood: avgMood, energy: avgEnergy };
-  }).slice(-periodDays);
-
-  const pairCorr = (k1: 'sleep' | 'steps', k2: 'mood' | 'energy') => {
-    const valid = rows.filter((r) => r[k1] !== null && r[k2] !== null);
-    return { r: pearson(valid.map((v) => v[k1]!), valid.map((v) => v[k2]!)), n: valid.length };
-  };
-
-  function exportCsv() {
-    const csv = ['date,sleep_hours,steps,mood_avg,energy_avg', ...rows.map((r) => `${r.date},${r.sleep ?? ''},${r.steps ?? ''},${r.mood ?? ''},${r.energy ?? ''}`)].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'daily_metrics_summary.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  const sidebar = (
-    <div className="space-y-3 text-xs">
-      <select className="input text-xs" value={periodDays} onChange={(e) => setPeriodDays(Number(e.target.value))}>
-        <option value={30}>30 дней</option>
-        <option value={90}>90 дней</option>
-        <option value={365}>365 дней</option>
-      </select>
-      <button className="btn-secondary w-full" onClick={exportCsv}>
-        <Download className="w-3.5 h-3.5" /> Экспорт матрицы CSV
-      </button>
-    </div>
-  );
-
-  return (
-    <Layout {...shell} sidebarContent={sidebar}>
-      <h1 className="text-lg font-semibold mb-3">Корреляционная матрица (Факторы × Цели)</h1>
-      <div className="card overflow-x-auto text-xs">
-        <table className="w-full border-collapse">
-          <thead>
-            <tr className="border-b border-ink text-left">
-              <th className="py-2">Фактор \ Цель</th>
-              <th className="py-2 text-center">Настроение</th>
-              <th className="py-2 text-center">Энергия</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(['sleep', 'steps'] as const).map((factor) => (
-              <tr key={factor} className="border-b border-border">
-                <td className="py-2 font-medium">{factor === 'sleep' ? 'Длительность сна' : 'Шаги'}</td>
-                {(['mood', 'energy'] as const).map((target) => {
-                  const { r, n } = pairCorr(factor, target);
-                  return (
-                    <td key={target} className="py-2 text-center font-mono">
-                      {r !== null ? `r = ${r} (N=${n})` : `мало данных (N=${n})`}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Layout>
-  );
+const correlationMetrics=[['sleep','Сон, ч'],['nightmares','Кошмары'],['steps','Шаги'],['pulse_min','Пульс мин.'],['pulse_max','Пульс макс.'],['pulse_avg','Пульс сред.'],['weight','Вес'],['mood','Настроение'],['energy','Энергия'],['stress','Стресс'],['anxiety','Тревога']] as const;
+type CorrKey=typeof correlationMetrics[number][0];
+export const CorrelationsModule:React.FC<{shell:ShellProps}>=({shell})=>{
+ const [periodDays,setPeriodDays]=useState(90);const [selected,setSelected]=useState<{a:CorrKey;b:CorrKey;r:number|null;n:number}|null>(null);
+ const bio=useLiveQuery(()=>db.daily_biometrics.filter(b=>!b.is_deleted).toArray(),[],[]);const moods=useLiveQuery(()=>db.mood_logs.filter(m=>!m.is_deleted).toArray(),[],[]);
+ const cutoff=new Date();cutoff.setDate(cutoff.getDate()-periodDays+1);const first=localDate(cutoff),last=localDate();
+ const days=[...new Set([...bio.map(b=>b.log_date),...moods.map(m=>localDate(new Date(m.logged_at)))])].filter(d=>d>=first&&d<=last).sort();
+ const val=(n:unknown):number|null=>n==null||n===''||!Number.isFinite(Number(n))?null:Number(n);
+ const rows=days.map(date=>{const b=bio.find(b=>b.log_date===date);const ms=moods.filter(m=>localDate(new Date(m.logged_at))===date);const avg=(k:'mood_score'|'energy_score'|'stress_score'|'anxiety_score')=>{const values=ms.map(m=>val(m[k])).filter((n):n is number=>n!==null);return values.length?values.reduce((a,n)=>a+n,0)/values.length:null;};return {date,sleep:val(b?.sleep_hours),nightmares:val(b?.nightmares_score),steps:val(b?.steps),pulse_min:val(b?.pulse_min),pulse_max:val(b?.pulse_max),pulse_avg:val(b?.pulse_avg),weight:val(b?.weight_kg),mood:avg('mood_score'),energy:avg('energy_score'),stress:avg('stress_score'),anxiety:avg('anxiety_score')};});
+ function pair(a:CorrKey,b:CorrKey){const valid=rows.filter(r=>r[a]!==null&&r[b]!==null);return{r:pearson(valid.map(r=>r[a]!),valid.map(r=>r[b]!)),n:valid.length};}
+ function exportCsv(){const lines=[['Метрика',...correlationMetrics.map(([,l])=>l)],...correlationMetrics.map(([a,l])=>[l,...correlationMetrics.map(([b])=>pair(a,b).r??'')])];const blob=new Blob(['\uFEFF'+lines.map(row=>row.join(';')).join('\n')],{type:'text/csv;charset=utf-8;'});const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='correlation_matrix.csv';link.click();URL.revokeObjectURL(url);}
+ const controls=<div className="space-y-2"><select className="input" value={periodDays} onChange={e=>setPeriodDays(Number(e.target.value))}>{[30,90,180,365].map(n=><option key={n} value={n}>{n} дней</option>)}</select><button className="btn-secondary w-full" onClick={exportCsv}><Download size={15}/> Экспорт CSV</button></div>;
+ return <Layout {...shell} sidebarContent={controls}><div className="flex flex-wrap justify-between items-center gap-2"><h1>Корреляционная матрица</h1><button className="btn-secondary" onClick={exportCsv}>Экспорт CSV</button></div><div className="flex flex-wrap gap-2 mb-4">{[30,90,180,365].map(n=><button key={n} className={periodDays===n?'btn-primary':'btn-secondary'} onClick={()=>setPeriodDays(n)}>{n} дней</button>)}</div><div className="card overflow-x-auto"><table className="text-xs min-w-[960px] w-full"><thead><tr><th>r Пирсона</th>{correlationMetrics.map(([k,l])=><th key={k}>{l}</th>)}</tr></thead><tbody>{correlationMetrics.map(([a,label])=><tr key={a}><th className="text-left">{label}</th>{correlationMetrics.map(([b])=>{const {r,n}=pair(a,b);const color=r===null?'#edf0f3':r>=0?'#1766a6':'#555b64';return <td key={b}><button type="button" className="w-full rounded-lg p-3 font-semibold tabular-nums" style={{background:r===null?color:'color-mix(in srgb, '+color+' '+Math.round(Math.abs(r)*85+10)+'%,white)',color:r!==null&&Math.abs(r)>.65?'white':'#151619'}} title={'r = '+(r??'—')+', N = '+n} onClick={()=>setSelected({a,b,r,n})}>{r===null?'—':r.toFixed(2)}</button></td>})}</tr>)}</tbody></table></div><p className="text-xs text-ink-muted mt-3">Голубой — положительная связь, серый — отрицательная. Насыщенность соответствует модулю r. Использованы только парные наблюдения по календарным дням; минимум 3 пары. Корреляция не означает причинность.</p>{selected&&<div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"><section className="card max-w-md w-full space-y-3" role="dialog" aria-modal="true"><div className="flex justify-between"><h2>{correlationMetrics.find(([k])=>k===selected.a)?.[1]} × {correlationMetrics.find(([k])=>k===selected.b)?.[1]}</h2><button className="btn-ghost" onClick={()=>setSelected(null)}>×</button></div><p className="text-2xl font-bold">r = {selected.r??'—'}</p><p>Парных наблюдений: {selected.n}</p><p className="text-xs text-ink-muted">{selected.r===null?'Недостаточно наблюдений или один показатель не меняется.':selected.r>0?'Положительная линейная связь.':selected.r<0?'Отрицательная линейная связь.':'Линейная связь не обнаружена.'}</p><p className="text-xs text-ink-muted">Период: {first} — {last}. Статистическая значимость не рассчитана.</p><button className="btn-primary w-full" onClick={()=>setSelected(null)}>Закрыть</button></section></div>}</Layout>;
 };
