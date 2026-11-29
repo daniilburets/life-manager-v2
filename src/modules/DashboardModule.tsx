@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Plus, Play, Receipt, Smile, PackagePlus, AlertTriangle, CheckSquare, Clock, Folder, Wallet, CalendarDays, Sparkles, Gift } from 'lucide-react';
+import { Plus, Play, Receipt, Smile, PackagePlus, AlertTriangle, CheckSquare, Clock, Folder, Wallet, CalendarDays, Gift } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal } from '../lib/db';
 import { MOOD_LEVELS, todayISO } from '../types/models';
@@ -133,21 +133,12 @@ export const DashboardModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
 
   return (
     <Layout {...shell} sidebarContent={sidebar}>
-      <div className="lm-hero">
-        <div><p className="lm-kicker mb-2">Личное пространство · Life Manager</p><h1>Панель управления</h1><p className="text-sm text-ink-muted mt-2 capitalize">{now.toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</p></div>
-        <svg className="lm-hero-art" viewBox="0 0 340 150" fill="none" aria-hidden="true">
-          <path d="M8 139H331" stroke="#9bb6ce" strokeWidth="1.5"/>
-          <g stroke="#456c91" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
-            <rect x="115" y="39" width="103" height="73" rx="8" fill="#d6e5f2"/><rect x="124" y="48" width="85" height="50" rx="5" fill="#527ba4"/><path d="M143 71h5m35 0h5m-34 12q9 9 18 0" stroke="#f7fbff" strokeWidth="3"/><path d="M155 112v10h23v-10" fill="#d6e5f2"/><rect x="107" y="122" width="118" height="15" rx="4" fill="#e5edf5"/><path d="M119 129h73m10 0h10"/>
-            <path d="M57 138Q61 95 48 63M57 116q-23-14-28-31 24 1 28 31M59 104q23-19 34-13-7 19-34 22" fill="#b5cce0"/>
-            <path d="M48 64c-31 3-35-23-17-27-11-22 15-30 25-9 20-18 37 4 20 19 22 11 4 32-19 19z" fill="#9dbedb"/><circle cx="49" cy="49" r="10" fill="#527ba4"/>
-            <path d="M271 138Q264 91 279 47M270 116q-25-13-30-32 25 4 30 32M272 98q25-19 37-13-9 19-37 22" fill="#b5cce0"/>
-            <path d="M278 48c-24 1-28-18-12-26-7-17 13-24 21-10 17-13 31 5 17 17 15 12 1 25-19 22z" fill="#9dbedb"/><circle cx="280" cy="34" r="8" fill="#527ba4"/>
-            <path d="M25 113v12m-6-6h12M100 24v14m-7-7h14M236 47v12m-6-6h12M317 62v14m-7-7h14M94 94v10m-5-5h10" stroke="#7899b9"/>
-          </g>
-        </svg>
-      </div>
-      <div className="lm-dashboard grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
+      <div className="lm-hero"><div><p className="lm-kicker mb-3">Обзор дня</p><h1>Панель управления</h1><p className="text-sm text-ink-muted mt-3 capitalize">{now.toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</p></div></div>
+      {(visible.today||visible.timer)&&<div className="lm-stat-grid">
+        {visible.today&&<><button type="button" className="lm-stat-tile" onClick={()=>shell.onSelectTab('tasks')}><CheckSquare size={21}/><strong>{todayTasks.length}</strong><small>Задач запланировано</small></button><button type="button" className="lm-stat-tile" onClick={()=>shell.onSelectTab('tasks')}><CheckSquare size={21}/><strong>{doneToday}</strong><small>Задач выполнено</small></button></>}
+        {visible.timer&&<button type="button" className="lm-stat-tile" onClick={()=>shell.onSelectTab('time')}><Clock size={21}/><strong>{trackedHours.toLocaleString('ru-RU')} ч</strong><small>Отслежено сегодня</small></button>}
+      </div>}
+      <div className="lm-dashboard grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
         {visible.today && (
           <section className="card space-y-3">
             <div className="flex items-center justify-between">
@@ -176,7 +167,7 @@ export const DashboardModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
               <h2 className="lm-widget-heading"><Clock size={17}/> Время дня</h2>
               <span className="badge font-mono">{trackedHours} ч ({trackedPct}%)</span>
             </div>
-            <div className="flex flex-wrap items-center gap-4"><div className="lm-ring relative"><svg viewBox="0 0 116 116" className="absolute inset-0 w-full h-full" aria-hidden="true"><circle cx="58" cy="58" r="48" fill="none" stroke="#dce8f2" strokeWidth="16"/><circle cx="58" cy="58" r="48" fill="none" stroke="#527ea8" strokeWidth="16" pathLength="100" strokeDasharray={trackedPct+' '+(100-trackedPct)} transform="rotate(-90 58 58)"/></svg><div className="lm-ring-inner relative"><b className="text-sm">{trackedHours} ч</b><span className="text-[10px] text-ink-muted">сегодня</span></div></div><div className="flex-1 min-w-[110px]"><p className="text-xs text-ink-muted mb-2">Эта неделя</p><div className="flex items-end gap-1 h-20">{weekly.map((h,i)=><div key={i} className="flex-1 flex flex-col items-center justify-end gap-1" title={h.toFixed(2)+' ч'}><div className="w-full rounded-t bg-accent" style={{height:Math.max(2,h/weekMax*60),opacity:.45+i*.07}}/><span className="text-[9px]">{['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][i]}</span></div>)}</div></div></div>
+            <div className="flex flex-wrap items-center gap-4"><div className="lm-ring relative"><svg viewBox="0 0 116 116" className="absolute inset-0 w-full h-full" aria-hidden="true"><circle cx="58" cy="58" r="48" fill="none" stroke="#e9ebef" strokeWidth="16"/><circle cx="58" cy="58" r="48" fill="none" stroke="#1766a6" strokeWidth="16" pathLength="100" strokeDasharray={trackedPct+' '+(100-trackedPct)} transform="rotate(-90 58 58)"/></svg><div className="lm-ring-inner relative"><b className="text-sm">{trackedHours} ч</b><span className="text-[10px] text-ink-muted">сегодня</span></div></div><div className="flex-1 min-w-[110px]"><p className="text-xs text-ink-muted mb-2">Эта неделя</p><div className="flex items-end gap-1 h-20">{weekly.map((h,i)=><div key={i} className="flex-1 flex flex-col items-center justify-end gap-1" title={h.toFixed(2)+' ч'}><div className="w-full rounded-t bg-accent" style={{height:Math.max(2,h/weekMax*60),opacity:.45+i*.07}}/><span className="text-[9px]">{['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][i]}</span></div>)}</div></div></div>
             <button className="btn-secondary text-xs w-full" onClick={() => shell.onSelectTab('time')}>
               Открыть таймер и тайм-блоки
             </button>
@@ -229,7 +220,7 @@ export const DashboardModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="border border-border p-2">
                 <p className="text-ink-muted">Калории</p>
-                <p className="font-mono font-semibold text-sm">{kcalToday} ккал</p>
+                <p className="font-mono font-bold text-xl">{kcalToday} ккал</p>
               </div>
               <div className="border border-border p-2">
                 <p className="text-ink-muted">Расходы</p>
@@ -263,8 +254,8 @@ export const DashboardModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
             )}
           </section>
         )}
-        {visible.finances&&<section className="card space-y-3 xl:col-span-2"><div className="flex justify-between items-center"><h2 className="lm-widget-heading"><Wallet size={17}/> Финансы</h2><button className="btn-ghost text-xs" onClick={()=>shell.onSelectTab('finances')}>Открыть →</button></div><div className="grid sm:grid-cols-2 gap-3"><div className="space-y-2">{[...accounts].sort((a,b)=>Number(b.balance)*Number(b.fx_rate_to_rub||1)-Number(a.balance)*Number(a.fx_rate_to_rub||1)).slice(0,3).map(a=><div key={a.id} className="lm-mini-panel"><p className="text-xs text-ink-muted">{a.name}</p><p className="font-semibold font-mono">{Number(a.balance).toLocaleString('ru-RU')} {a.currency}</p></div>)}{!accounts.length&&<p className="text-xs text-ink-muted">Нет счетов</p>}</div><div className="min-w-0"><p className="text-xs font-semibold mb-2">Последние операции</p>{recent.slice(0,5).map(t=><div key={t.id} className="flex justify-between gap-2 border-b border-border py-2 text-xs"><span className="truncate">{t.title}</span><span className="font-mono whitespace-nowrap">{t.tx_type==='expense'?'−':t.tx_type==='income'?'+':''}{Number(t.amount).toLocaleString('ru-RU')} {t.currency}</span></div>)}{!recent.length&&<p className="text-xs text-ink-muted">Нет операций</p>}</div></div></section>}
-        {visible.calendar&&<section className="card space-y-2"><div className="flex justify-between items-center"><h2 className="lm-widget-heading"><CalendarDays size={17}/> Календарь</h2><Sparkles size={16}/></div><p className="text-sm font-semibold capitalize">{now.toLocaleDateString('ru-RU',{month:'long',year:'numeric'})}</p><div className="grid grid-cols-7 gap-1 text-center text-xs">{['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x=><span key={x} className="text-ink-muted">{x}</span>)}{Array.from({length:monthOffset},(_,i)=><span key={'empty'+i}/>)}{Array.from({length:monthDays},(_,i)=>{const date=localDate(new Date(now.getFullYear(),now.getMonth(),i+1));const count=tasks.filter(t=>t.planned_date===date).length;return <button type="button" key={date} title={date+': '+count+' задач'} onClick={()=>shell.onSelectTab('tasks')} className={'rounded-md p-1 '+(date===localDate(now)?'bg-accent text-white':'hover:bg-surface-muted')}><span>{i+1}</span><span className="block h-1">{count?'·':''}</span></button>})}</div></section>}
+        {visible.finances&&<section className="card space-y-3 md:col-span-2"><div className="flex justify-between items-center"><h2 className="lm-widget-heading"><Wallet size={17}/> Финансы</h2><button className="btn-ghost text-xs" onClick={()=>shell.onSelectTab('finances')}>Открыть →</button></div><div className="grid sm:grid-cols-2 gap-3"><div className="space-y-2">{[...accounts].sort((a,b)=>Number(b.balance)*Number(b.fx_rate_to_rub||1)-Number(a.balance)*Number(a.fx_rate_to_rub||1)).slice(0,3).map(a=><div key={a.id} className="lm-mini-panel"><p className="text-xs text-ink-muted">{a.name}</p><p className="font-bold text-lg font-mono">{Number(a.balance).toLocaleString('ru-RU')} {a.currency}</p></div>)}{!accounts.length&&<p className="text-xs text-ink-muted">Нет счетов</p>}</div><div className="min-w-0"><p className="text-xs font-semibold mb-2">Последние операции</p>{recent.slice(0,5).map(t=><div key={t.id} className="flex justify-between gap-2 border-b border-border py-2 text-xs"><span className="truncate">{t.title}</span><span className="font-mono whitespace-nowrap">{t.tx_type==='expense'?'−':t.tx_type==='income'?'+':''}{Number(t.amount).toLocaleString('ru-RU')} {t.currency}</span></div>)}{!recent.length&&<p className="text-xs text-ink-muted">Нет операций</p>}</div></div></section>}
+        {visible.calendar&&<section className="card space-y-2"><div className="flex justify-between items-center"><h2 className="lm-widget-heading"><CalendarDays size={17}/> Календарь</h2></div><p className="text-sm font-semibold capitalize">{now.toLocaleDateString('ru-RU',{month:'long',year:'numeric'})}</p><div className="grid grid-cols-7 gap-1 text-center text-xs">{['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x=><span key={x} className="text-ink-muted">{x}</span>)}{Array.from({length:monthOffset},(_,i)=><span key={'empty'+i}/>)}{Array.from({length:monthDays},(_,i)=>{const date=localDate(new Date(now.getFullYear(),now.getMonth(),i+1));const count=tasks.filter(t=>t.planned_date===date).length;return <button type="button" key={date} title={date+': '+count+' задач'} onClick={()=>shell.onSelectTab('tasks')} className={'rounded-md p-1 '+(date===localDate(now)?'bg-ink text-white':'hover:bg-surface-muted')}><span>{i+1}</span><span className="block h-1">{count?'·':''}</span></button>})}</div></section>}
       </div>
     </Layout>
   );

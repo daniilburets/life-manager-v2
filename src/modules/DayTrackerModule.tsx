@@ -52,7 +52,7 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
   function addStreak(s?:AbstinenceStreak){setStreakDraft({original:s||null,kind:s?.streak_type||'abstinence',title:s?.title||'',start:s?localDate(new Date(s.started_at)):localDate(new Date()),end:s?.target_date||'',xp:String(s?.reward_xp??0),sapphires:String(s?.reward_sapphires??0)});}
   async function saveStreak(e:React.FormEvent){e.preventDefault();if(!streakDraft?.title.trim())return;const s=streakDraft;if(s.kind==='abstinence'&&(!s.end||s.end<s.start)){alert('Укажите дату окончания не раньше начала');return;}await upsertLocal('abstinence_streaks',{...(s.original||{}),title:s.title.trim(),streak_type:s.kind,started_at:s.original&&localDate(new Date(s.original.started_at))===s.start?s.original.started_at:new Date(s.start+'T00:00:00').toISOString(),target_date:s.kind==='abstinence'?s.end:null,reward_xp:Number(s.xp),reward_sapphires:Number(s.sapphires),relapse_history:s.original?.relapse_history||[],is_archived:s.original?.is_archived??false});setStreakDraft(null);}
   function stats(id:string,n:number){const end=new Date();const start=new Date(end.getFullYear(),end.getMonth(),end.getDate()-n+1);return new Set(allLogs.filter(l=>l.habit_id===id&&l.status==='done'&&l.log_date>=localDate(start)&&l.log_date<=localDate(end)).map(l=>l.log_date)).size;}
-  function semi(done:number,total:number,label:string){return <div className="text-center"><svg viewBox="0 0 160 96" className="w-full max-w-[180px] mx-auto"><path d="M12 82 A68 68 0 0 1 148 82" fill="none" stroke="#dce9f4" strokeWidth="12" pathLength="100"/><path d="M12 82 A68 68 0 0 1 148 82" fill="none" stroke="#527ea8" strokeWidth="12" pathLength="100" strokeDasharray={(done/total*100)+' 100'}/><text x="80" y="70" textAnchor="middle" fontSize="17" fill="currentColor">{done} / {total}</text></svg><p className="text-xs">{label}</p></div>;}
+  function semi(done:number,total:number,label:string){return <div className="text-center"><svg viewBox="0 0 160 96" className="w-full max-w-[180px] mx-auto"><path d="M12 82 A68 68 0 0 1 148 82" fill="none" stroke="#e9ebef" strokeWidth="12" pathLength="100"/><path d="M12 82 A68 68 0 0 1 148 82" fill="none" stroke="#1766a6" strokeWidth="12" pathLength="100" strokeDasharray={(done/total*100)+' 100'}/><text x="80" y="70" textAnchor="middle" fontSize="17" fill="currentColor">{done} / {total}</text></svg><p className="text-xs">{label}</p></div>;}
   async function saveBiometrics(e:React.FormEvent){
     e.preventDefault();const f=bioForm;const n=(v:string)=>v===''?null:Number(v);
     if(Boolean(f.start)!==Boolean(f.end)){alert('Укажите оба времени сна');return;}
@@ -95,7 +95,7 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
           </div>
 
           <div className="card overflow-x-auto p-2">
-            <table className="text-[11px] border-collapse w-full">
+            <table className="lm-habit-matrix text-[11px] border-collapse w-full">
               <thead>
                 <tr className="border-b border-ink">
                   <th className="text-left p-1 sticky left-0 bg-white min-w-[140px]">Привычка</th>
