@@ -34,88 +34,39 @@ export const InventoryModule:React.FC<{shell:ShellProps;consumablesOnly?:boolean
  return <Layout {...shell} sidebarContent={controls}><div className="flex flex-wrap justify-between items-center gap-2"><h1>{consumablesOnly?'Расходники':'Инвентарь'}</h1><div className="flex gap-2"><button className="btn-secondary" onClick={()=>setView(view==='cards'?'table':'cards')}>{view==='cards'?'Таблица':'Карточки'}</button><button className="btn-primary" onClick={()=>open()}>Добавить вещь</button></div></div>{view==='table'?<div className="card overflow-x-auto"><table className="w-full text-xs"><thead><tr>{['Название','Количество','Категория','Место','Статус','Цена','Действия'].map(x=><th key={x} className="text-left">{x}</th>)}</tr></thead><tbody>{items.map(i=><tr key={i.id}><td><button onClick={()=>open(i)}>{i.name}</button></td><td>{i.quantity} {i.unit}</td><td>{i.category}</td><td>{locations.find(l=>l.id===i.location_id)?.name}</td><td>{invStatus.find(([x])=>x===i.status)?.[1]}</td><td>{i.purchase_price??'—'}</td><td>{actions(i)}</td></tr>)}</tbody></table></div>:<div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">{items.map(i=><div className="card space-y-3" key={i.id}>{(i as any).photo_url&&<img src={(i as any).photo_url} alt={i.name} className="w-full h-36 object-cover rounded-xl"/>}<button className="text-left font-semibold" onClick={()=>open(i)}>{i.name}</button><p className="text-xl font-bold">{i.quantity} {i.unit}</p><p className="text-xs text-ink-muted">{i.category||''} · {invStatus.find(([x])=>x===i.status)?.[1]}</p>{actions(i)}</div>)}</div>}{edit!==undefined&&<Editor title={edit?'Редактировать вещь':'Новая вещь'} onClose={()=>setEdit(undefined)} onSave={save}><FieldSet fields={fields} values={v} set={(k,val)=>setV(old=>({...old,[k]:val,...(k==='sphere_id'?{project_id:''}:k==='project_id'&&val?{sphere_id:projects.find(p=>p.id===val)?.sphere_id||old.sphere_id}:{})}))}/></Editor>}</Layout>;
 };
 
-export const NutritionModule: React.FC<{ shell: ShellProps; sub: 'diary' | 'stock' | 'products' }> = ({ shell, sub }) => {
-  const products = useLiveQuery(() => db.product_directory.filter((p) => !p.is_deleted).toArray(), [], []);
-  const diary = useLiveQuery(() => db.food_diary.filter((f) => !f.is_deleted).reverse().sortBy('eaten_at'), [], []);
-  const stock = useLiveQuery(() => db.food_stock.filter((f) => !f.is_deleted).toArray(), [], []);
-
-  async function addProduct() {
-    const name = prompt('Название продукта:');
-    if (!name?.trim()) return;
-    const kcal = Number(prompt('Калории на 100 г:', '100') || 0);
-    await upsertLocal('product_directory', {
-      name: name.trim(),
-      calories: kcal,
-      protein: 0, fat: 0, carbs: 0, sugar: 0, fiber: 0, saturated_fat: 0, unsaturated_fat: 0, caffeine_mg: 0,
-    });
-  }
-
-  async function addMeal() {
-    if (products.length === 0) {
-      alert('Сначала добавьте продукт в Справочник продуктов.');
-      return;
-    }
-    const weight = Number(prompt(`Вес для «${products[0].name}» (г):`, '100') || 0);
-    if (weight <= 0) return;
-    const k = weight / 100;
-    await upsertLocal('food_diary', {
-      eaten_at: new Date().toISOString(),
-      meal_type: 'lunch',
-      product_id: products[0].id,
-      weight_g: weight,
-      calories: Number((products[0].calories * k).toFixed(1)),
-      protein: Number((products[0].protein * k).toFixed(1)),
-      fat: Number((products[0].fat * k).toFixed(1)),
-      carbs: Number((products[0].carbs * k).toFixed(1)),
-      sugar: 0, fiber: 0, saturated_fat: 0, unsaturated_fat: 0, caffeine_mg: 0,
-    });
-  }
-
-  const sidebar = (
-    <div className="space-y-2 text-xs">
-      <button className="btn-primary w-full" onClick={sub === 'products' ? addProduct : addMeal}>
-        <Plus className="w-3.5 h-3.5" /> {sub === 'products' ? 'Добавить продукт' : 'Записать еду'}
-      </button>
-    </div>
-  );
-
-  return (
-    <Layout {...shell} sidebarContent={sidebar}>
-      <h1 className="text-lg font-semibold mb-3">
-        {sub === 'diary' ? 'Дневник питания' : sub === 'stock' ? 'Холодильник / Запасы продуктов' : 'Справочник продуктов'}
-      </h1>
-      {sub === 'products' && (
-        <div className="card space-y-1.5 text-xs">
-          {products.map((p) => (
-            <div key={p.id} className="flex justify-between border-b border-border py-1">
-              <span className="font-medium">{p.name}</span>
-              <span className="font-mono">{p.calories} ккал / 100г</span>
-            </div>
-          ))}
-        </div>
-      )}
-      {sub === 'diary' && (
-        <div className="card space-y-1.5 text-xs">
-          {diary.map((d) => (
-            <div key={d.id} className="flex justify-between border-b border-border py-1">
-              <span>{products.find((p) => p.id === d.product_id)?.name || 'Продукт'} ({d.weight_g} г)</span>
-              <span className="font-mono">{d.calories} ккал</span>
-            </div>
-          ))}
-        </div>
-      )}
-      {sub === 'stock' && (
-        <div className="card space-y-1.5 text-xs">
-          {stock.length === 0 ? <p className="text-ink-muted">Запасов пока нет.</p> : stock.map((s) => (
-            <div key={s.id} className="flex justify-between border-b border-border py-1">
-              <span>{products.find((p) => p.id === s.product_id)?.name || 'Продукт'}</span>
-              <span className="font-mono">{s.quantity} {s.unit} · до {s.expiration_date || '—'}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </Layout>
-  );
+const mealTypes:[FoodDiary['meal_type'],string][]=[['breakfast','Завтрак'],['lunch','Обед'],['dinner','Ужин'],['snack','Перекус'],['drink','Напитки']];
+const nutrientFields=[['calories','Калории'],['protein','Белки'],['fat','Жиры'],['carbs','Углеводы'],['sugar','Сахар'],['fiber','Клетчатка'],['saturated_fat','Насыщенные жиры'],['unsaturated_fat','Ненасыщенные жиры'],['caffeine_mg','Кофеин (мг)']] as const;
+const totals=(rows:FoodDiary[])=>({calories:rows.reduce((a,d)=>a+Number(d.calories||0),0),protein:rows.reduce((a,d)=>a+Number(d.protein||0),0),fat:rows.reduce((a,d)=>a+Number(d.fat||0),0),carbs:rows.reduce((a,d)=>a+Number(d.carbs||0),0)});
+const fmt=(n:number)=>n.toLocaleString('ru-RU',{maximumFractionDigits:1});
+export const NutritionModule:React.FC<{shell:ShellProps;sub:'diary'|'stock'|'products'}>=({shell,sub})=>{
+ const products=useLiveQuery(()=>db.product_directory.filter(p=>!p.is_deleted).toArray(),[],[]);
+ const diary=useLiveQuery(()=>db.food_diary.filter(f=>!f.is_deleted).reverse().sortBy('eaten_at'),[],[]);
+ const stock=useLiveQuery(()=>db.food_stock.filter(f=>!f.is_deleted&&f.status!=='finished'&&f.status!=='discarded').toArray(),[],[]);
+ const locations=useLiveQuery(()=>db.storage_locations.filter(x=>!x.is_deleted).toArray(),[],[]);
+ const [editor,setEditor]=useState<'product'|'meal'|'stock'|null>(null);const [productEdit,setProductEdit]=useState<ProductDirectory|null>(null);
+ const [v,setV]=useState<Record<string,string>>({});const [mealMode,setMealMode]=useState('meal');const [lines,setLines]=useState([{product:'',weight:'100'}]);const [stockSort,setStockSort]=useState('desc');const [amounts,setAmounts]=useState<Record<string,string>>({});const [period,setPeriod]=useState(7);const [saving,setSaving]=useState(false);
+ const set=(key:string,value:string)=>setV(o=>({...o,[key]:value}));
+ function openProduct(p?:ProductDirectory){setProductEdit(p||null);setV(p?strings(p as unknown as Record<string,unknown>):Object.fromEntries(nutrientFields.map(([k])=>[k,'0'])));setEditor('product');}
+ function openMeal(){setV({date:localDate(),time:new Date().toTimeString().slice(0,5),meal_type:'lunch'});setLines([{product:'',weight:'100'}]);setMealMode('meal');setEditor('meal');}
+ function openStock(){setV({product_id:'',quantity:'100',unit:'г',purchased_date:localDate(),status:'in_stock',min_threshold:'0'});setEditor('stock');}
+ const productFields:Field[]=[{key:'name',label:'Название',required:true},{key:'category',label:'Категория'},...nutrientFields.map(([key,label])=>({key,label:label+' / 100 г',type:'number',step:'.01',min:0,required:true}))];
+ async function save(e:React.FormEvent){e.preventDefault();if(saving)return;setSaving(true);try{
+  if(editor==='product'){if(!v.name?.trim())throw Error('Укажите название');await upsertLocal('product_directory',{...(productEdit||{}),name:v.name.trim(),category:v.category||null,...Object.fromEntries(nutrientFields.map(([k])=>[k,Number(v[k]||0)]))});}
+  if(editor==='meal'){const at=new Date(v.date+'T'+v.time);if(!Number.isFinite(at.getTime()))throw Error('Укажите дату и время');const selected=mealMode==='single'?lines.slice(0,1):lines;const records=selected.map(l=>{const p=products.find(p=>p.id===l.product);const weight=Number(l.weight);if(!p||!Number.isFinite(weight)||weight<=0)throw Error('Выберите продукт и положительный вес в каждой строке');return {eaten_at:at.toISOString(),meal_type:v.meal_type,product_id:p.id,weight_g:weight,note:v.note||null,...Object.fromEntries(nutrientFields.map(([k])=>[k,Number((Number(p[k]||0)*weight/100).toFixed(2))]))};});await db.transaction('rw',db.food_diary,db.sync_queue,async()=>{for(const record of records)await upsertLocal('food_diary',record);});}
+  if(editor==='stock'){if(!v.product_id||!Number.isFinite(Number(v.quantity))||Number(v.quantity)<=0)throw Error('Выберите продукт и количество');await upsertLocal('food_stock',{product_id:v.product_id,quantity:Number(v.quantity),unit:'г',location_id:v.location_id||null,purchased_date:v.purchased_date||null,expiration_date:v.expiration_date||null,min_threshold:Number(v.min_threshold||0),status:'in_stock'});}
+  setEditor(null);
+ }catch(e){alert(e instanceof Error?e.message:String(e));}finally{setSaving(false);}}
+ async function changeStock(s:FoodStock,delta:number){const amount=Number(amounts[s.id]||1);if(!Number.isFinite(amount)||amount<=0||!Number.isInteger(amount)){alert('Введите целое число граммов');return;}if(!['г','g','гр','грамм','кг','kg'].includes(s.unit.toLowerCase())){alert('Для этой единицы измерения изменение в граммах недоступно.');return;}const k=['кг','kg'].includes(s.unit.toLowerCase())?1000:1;await db.transaction('rw',db.food_stock,db.sync_queue,async()=>{const current=await db.food_stock.get(s.id);if(!current||current.is_deleted)return;const quantity=Math.max(0,Math.round((Number(current.quantity)+delta*amount/k)*1000)/1000);await upsertLocal('food_stock',{...current,quantity,status:quantity===0?'finished':current.status});});}
+ const dayGroups=new Map<string,FoodDiary[]>();for(const d of diary){const date=localDate(new Date(d.eaten_at));dayGroups.set(date,[...(dayGroups.get(date)||[]),d]);}
+ const chartDays=Array.from({length:period},(_,i)=>{const d=new Date();d.setDate(d.getDate()-period+1+i);const date=localDate(d);return{date,...totals(dayGroups.get(date)||[])};});const max=Math.max(1,...chartDays.map(d=>d.calories));const sum=totals(chartDays.flatMap(d=>dayGroups.get(d.date)||[]));const macro=[{name:'Белки',value:sum.protein*4,color:'#1766a6'},{name:'Жиры',value:sum.fat*9,color:'#555b64'},{name:'Углеводы',value:sum.carbs*4,color:'#9dccff'}];const macroTotal=macro.reduce((a,m)=>a+m.value,0);let offset=0;
+ const action=sub==='products'?()=>openProduct():sub==='stock'?openStock:openMeal;const actionLabel=sub==='diary'?'Записать еду':'Добавить продукт';
+ const grams=(s:FoodStock)=>Number(s.quantity)*(['кг','kg'].includes(s.unit.toLowerCase())?1000:1);
+ return <Layout {...shell} sidebarContent={<div className="space-y-2"><button className="btn-primary w-full" onClick={action}>{actionLabel}</button>{sub==='stock'&&<select className="input" value={stockSort} onChange={e=>setStockSort(e.target.value)}><option value="desc">По убыванию количества</option><option value="asc">По возрастанию количества</option></select>}</div>}><div className="flex flex-wrap items-center justify-between gap-2"><h1>{sub==='diary'?'Дневник питания':sub==='stock'?'Запасы продуктов':'Справочник продуктов'}</h1><button className="btn-primary" onClick={action}>{actionLabel}</button></div>
+ {sub==='products'&&<div className="card overflow-x-auto"><table className="w-full text-xs"><thead><tr><th>Продукт</th><th>Категория</th>{nutrientFields.map(([k,l])=><th key={k}>{l}</th>)}</tr></thead><tbody>{products.map(p=><tr key={p.id}><td><button className="font-semibold text-left" onClick={()=>openProduct(p)}>{p.name}</button></td><td>{p.category}</td>{nutrientFields.map(([k])=><td key={k}>{p[k]}</td>)}</tr>)}</tbody></table></div>}
+ {sub==='stock'&&<><select className="input max-w-xs mb-3" value={stockSort} onChange={e=>setStockSort(e.target.value)}><option value="desc">Количество ↓</option><option value="asc">Количество ↑</option></select><div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">{[...stock].sort((a,b)=>(stockSort==='desc'?-1:1)*(grams(a)-grams(b))).map(s=><div key={s.id} className="card space-y-3"><h2>{products.find(p=>p.id===s.product_id)?.name||'Продукт'}</h2><strong className="text-2xl">{s.quantity} {s.unit}</strong><p className="text-xs text-ink-muted">Годен до {s.expiration_date||'—'}</p><div className="flex gap-1 items-center"><button className="btn-secondary" onClick={()=>changeStock(s,-1)}>Списать</button><input aria-label="Количество граммов" type="number" min="1" step="1" className="input w-20" value={amounts[s.id]||'1'} onChange={e=>setAmounts(o=>({...o,[s.id]:e.target.value}))}/><button className="btn-primary" onClick={()=>changeStock(s,1)}>Добавить</button></div></div>)}</div></>}
+ {sub==='diary'&&<><section className="card mb-5 space-y-4"><div className="flex justify-between items-center"><h2>Аналитика питания</h2><div className="flex gap-1">{[7,30].map(n=><button key={n} className={period===n?'btn-primary':'btn-secondary'} onClick={()=>setPeriod(n)}>{n} дн.</button>)}</div></div><div className="grid md:grid-cols-3 gap-4"><div className="md:col-span-2"><p className="text-xs text-ink-muted">Калории по дням</p><div className="flex items-end gap-1 h-40 mt-3">{chartDays.map(d=><div className="flex-1 min-w-0 flex flex-col justify-end items-center h-full" key={d.date} title={d.date+': '+fmt(d.calories)+' ккал'}><div className="bg-accent rounded-t w-full" style={{height:Math.max(1,d.calories/max*125)}}/><span className="text-[9px]">{period===7?d.date.slice(8):''}</span></div>)}</div></div><div><p className="text-xs text-ink-muted">Доли энергии из БЖУ</p><svg viewBox="0 0 140 140" className="w-36 mx-auto"><circle cx="70" cy="70" r="50" stroke="#e9ebef" strokeWidth="22" fill="none"/>{macroTotal>0&&macro.map(m=>{const fraction=m.value/macroTotal*100,start=offset;offset+=fraction;return <circle key={m.name} cx="70" cy="70" r="50" stroke={m.color} strokeWidth="22" fill="none" pathLength="100" strokeDasharray={fraction+' '+(100-fraction)} strokeDashoffset={-start} transform="rotate(-90 70 70)"/>})}<text x="70" y="75" fontSize="12" textAnchor="middle">БЖУ</text></svg><div className="space-y-1 text-xs">{macro.map(m=><div key={m.name} className="flex justify-between"><span style={{color:m.color}}>{m.name}</span><span>{macroTotal?Math.round(m.value/macroTotal*100):0}%</span></div>)}</div></div></div><p className="text-xs">Всего за период: {fmt(sum.calories)} ккал · Б {fmt(sum.protein)} · Ж {fmt(sum.fat)} · У {fmt(sum.carbs)} г</p></section>{[...dayGroups.entries()].sort(([a],[b])=>b.localeCompare(a)).map(([date,rows])=>{const t=totals(rows);return <section className="mb-5" key={date}><div className="flex flex-wrap justify-between items-baseline gap-2 mb-3"><h2 className="!text-xl">{new Date(date+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'})}</h2><span className="badge">{fmt(t.calories)} ккал · Б {fmt(t.protein)} · Ж {fmt(t.fat)} · У {fmt(t.carbs)}</span></div><div className="card space-y-4">{mealTypes.map(([type,label])=>{const entries=rows.filter(r=>r.meal_type===type).sort((a,b)=>a.eaten_at.localeCompare(b.eaten_at));return entries.length>0&&<div key={type}><h3 className="mb-2">{label}</h3>{entries.map(d=><div key={d.id} className="flex justify-between gap-2 py-2 text-xs"><span>{new Date(d.eaten_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})} · {products.find(p=>p.id===d.product_id)?.name||'Продукт'} ({d.weight_g} г)</span><span>{fmt(Number(d.calories||0))} ккал</span></div>)}</div>})}</div></section>})}</>}
+ {editor&&<Editor title={editor==='product'?'Продукт':editor==='stock'?'Добавить запас':'Записать еду'} onClose={()=>!saving&&setEditor(null)} onSave={save}>{editor==='product'?<FieldSet fields={productFields} values={v} set={set}/>:editor==='stock'?<FieldSet fields={[{key:'product_id',label:'Продукт',search:products},{key:'quantity',label:'Вес, г',type:'number',min:1,step:'1',required:true},{key:'location_id',label:'Место хранения',search:locations},{key:'purchased_date',label:'Дата покупки',type:'date'},{key:'expiration_date',label:'Годен до',type:'date'},{key:'min_threshold',label:'Минимальный запас, г',type:'number',min:0,step:'1'}]} values={v} set={set}/>:<><div className="flex flex-wrap gap-2">{[['meal','Записать приём пищи'],['single','Отдельный продукт']].map(([k,l])=><button key={k} type="button" className={mealMode===k?'btn-primary':'btn-secondary'} onClick={()=>setMealMode(k)}>{l}</button>)}</div><FieldSet fields={[{key:'date',label:'Дата',type:'date',required:true},{key:'time',label:'Время',type:'time',required:true},{key:'meal_type',label:'Приём пищи',options:mealTypes},{key:'note',label:'Заметка'}]} values={v} set={set}/>{(mealMode==='single'?lines.slice(0,1):lines).map((l,i)=><div key={i} className="grid grid-cols-[1fr_100px_auto] gap-2 items-center"><SearchSelect options={products} value={l.product} placeholder="Продукт" onChange={id=>setLines(old=>old.map((x,j)=>j===i?{...x,product:id}:x))}/><input className="input" type="number" min="1" step="1" required aria-label="Вес, г" value={l.weight} onChange={e=>setLines(old=>old.map((x,j)=>j===i?{...x,weight:e.target.value}:x))}/><button type="button" className="btn-ghost" disabled={lines.length===1||mealMode==='single'} onClick={()=>setLines(old=>old.filter((_,j)=>i!==j))}>×</button></div>)}{mealMode==='meal'&&<button type="button" className="btn-secondary" onClick={()=>setLines(old=>[...old,{product:'',weight:'100'}])}>+ Добавить продукт</button>}</>}</Editor>}
+ </Layout>;
 };
 
 export const ReadingModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
