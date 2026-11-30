@@ -52,7 +52,7 @@ export const Layout: React.FC<LayoutProps> = ({
     });setTimerDraft(null);}catch(e){setTimerError(e instanceof Error?e.message:String(e));}finally{setTimerSaving(false);}
   }
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [toolsOpen,setToolsOpen]=useState(false);
+  const [toolsOpen,setToolsOpen]=useState(true);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [tick, setTick] = useState(Date.now());
 
@@ -107,7 +107,7 @@ export const Layout: React.FC<LayoutProps> = ({
 
   const labels:Record<TabKey,string>={dashboard:'Главная',tasks:'Задачи',time:'Трекер времени',projects:'Проекты',microspheres:'Микросферы',day:'День и привычки',mood:'Настроение',finances:'Трекер финансов',wishlist:'Wish-лист',inventory:'Инвентарь',consumables:'Расходники',food_diary:'Дневник питания',food_stock:'Запасы продуктов',products:'Справочник продуктов',reading:'Чтение',correlations:'Корреляции'};
   const icons={dashboard:LayoutDashboard,tasks:ListTodo,time:Clock,projects:Folder,microspheres:Layers,day:CalendarDays,mood:Heart,finances:Wallet,wishlist:Gift,inventory:Package,consumables:Archive,food_diary:Utensils,food_stock:Refrigerator,products:BookOpen,reading:BookOpen,correlations:ChartNoAxesCombined};
-  function selectModule(key:TabKey){onSelectTab(key);setDrawerOpen(false);setToolsOpen(false);}
+  function selectModule(key:TabKey){onSelectTab(key);setDrawerOpen(false);setToolsOpen(true);}
   const navigation=<><button type="button" className="lm-brand" onClick={()=>selectModule('dashboard')} title="На главную">LIFE<span>OS</span></button><nav className="lm-nav" aria-label="Подсистемы">{APP_TABS.map((tab,i)=>{const Icon=icons[tab.key];return <React.Fragment key={tab.key}>{(i===0||APP_TABS[i-1].group!==tab.group)&&<p className="lm-nav-group">{tab.group}</p>}<button type="button" aria-current={activeTab===tab.key?'page':undefined} onClick={()=>selectModule(tab.key)}><Icon size={18} strokeWidth={1.7}/><span>{labels[tab.key]}</span>{activeTab===tab.key&&<ChevronRight className="lm-nav-arrow" size={15}/>}</button></React.Fragment>})}</nav><div className="lm-nav-footer"><span className={isOnline?'lm-online-dot':'lm-offline-dot'}/>{isOnline?'В сети':'Офлайн'}{pendingCount>0&&<span> · {pendingCount} в очереди</span>}</div></>;
   return (
     <div className="lm-shell min-h-screen bg-surface text-ink safe-top safe-bottom">
