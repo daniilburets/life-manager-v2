@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { liveQuery } from 'dexie';
+import { db } from './lib/db';
 import { supabase } from './lib/supabase';
-import { ensureLocalSeedData, fullSync, subscribeTimerRealtime } from './lib/sync';
+import { ensureLocalSeedData, fullSync, subscribeTimerRealtime, refreshTimerState } from './lib/sync';
 import { AuthGate } from './components/AuthGate';
 import { DashboardModule } from './modules/DashboardModule';
 import { TasksModule } from './modules/TasksModule';
@@ -20,15 +22,16 @@ export const App: React.FC = () => {
   const [localOnly, setLocalOnly] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('dashboard');
   const [syncing, setSyncing] = useState(false);
+  const [syncError,setSyncError]=useState('');
 
-  const runSync = useCallback(async () => {
-    if (localOnly || !supabase) return;
+  const runSync = useCallback(async (manual=false) => {
+    if (localOnly || !supabase || !navigator.onLine) return;
     setSyncing(true);
     try {
-      await fullSync();
+      await fullSync();setSyncError('');
     } catch (error) {
       console.error(error);
-      alert(error instanceof Error ? error.message : 'Ошибка синхронизации');
+      const message=error instanceof Error?error.message:'Ошибка синхронизации';setSyncError(message);if(manual)alert(message);
     } finally {
       setSyncing(false);
     }
@@ -51,14 +54,23 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!authenticated || localOnly) return;
-    runSync();
-    const unsubRealtime = subscribeTimerRealtime();
-    const onOnline = () => runSync();
-    window.addEventListener('online', onOnline);
-    return () => {
-      unsubRealtime();
-      window.removeEventListener('online', onOnline);
-    };
+    let debounce:number|undefined;
+    const sync=()=>{void runSync();};
+    const timer=()=>{void refreshTimerState().catch(console.warn);};
+    const onVisible=()=>{if(document.visibilityState==='visible'){sync();timer();}};
+    const queue=liveQuery(()=>db.sync_queue.toArray()).subscribe({next:items=>{
+      if(!items.length)return;
+      // Retry failures on the periodic poll, not in a tight retry loop.
+      if(!items.some(item=>item.retries===0))return;
+      window.clearTimeout(debounce);debounce=window.setTimeout(sync,700);
+    },error:console.warn});
+    sync();timer();
+    const unsubRealtime=subscribeTimerRealtime();
+    const periodic=window.setInterval(sync,30000);
+    const timerPoll=window.setInterval(timer,5000);
+    window.addEventListener('online',onVisible);window.addEventListener('focus',onVisible);
+    document.addEventListener('visibilitychange',onVisible);
+    return ()=>{queue.unsubscribe();unsubRealtime();window.clearTimeout(debounce);window.clearInterval(periodic);window.clearInterval(timerPoll);window.removeEventListener('online',onVisible);window.removeEventListener('focus',onVisible);document.removeEventListener('visibilitychange',onVisible);};
   }, [authenticated, localOnly, runSync]);
 
   if (!sessionReady) {
@@ -73,7 +85,8 @@ export const App: React.FC = () => {
     activeTab,
     onSelectTab: setActiveTab,
     syncing,
-    onManualSync: runSync,
+    onManualSync: ()=>void runSync(true),
+    syncError,
     onSignOut: supabase && authenticated ? () => supabase?.auth.signOut() : undefined,
   };
 
