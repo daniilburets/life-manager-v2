@@ -192,7 +192,7 @@ export async function pullFromSupabase(): Promise<void> {
         for(const row of data){
           if(pending.has(row.id))continue;
           const local=await tbl.get(row.id);
-          if(tableName==='accounting_time'||!local||Date.parse(row.updated_at)>=Date.parse(local.updated_at))await tbl.put(row);
+          if(!local||Date.parse(row.updated_at)>=Date.parse(local.updated_at)||(tableName==='accounting_time'&&!local.ended_at&&row.ended_at))await tbl.put(row);
         }
       });
       if(dictionary)remoteRows.push(...data);
@@ -251,7 +251,7 @@ export function refreshTimerState():Promise<void>{
     if(current.error)throw current.error;
     await db.transaction('rw',db.accounting_time,db.sync_queue,async()=>{
       const pending=new Set((await db.sync_queue.where('table_name').equals('accounting_time').toArray()).map(q=>q.record_id));
-      for(const row of [...(active.data||[]),...(current.data||[])])if(!pending.has(row.id))await db.accounting_time.put(row as AccountingTime);
+      for(const row of [...(active.data||[]),...(current.data||[])]){if(pending.has(row.id))continue;const local=await db.accounting_time.get(row.id);if(!local||Date.parse(row.updated_at)>=Date.parse(local.updated_at)||(!local.ended_at&&row.ended_at))await db.accounting_time.put(row as AccountingTime);}
     });
   })().finally(()=>{timerPull=null;});
   return timerPull;
