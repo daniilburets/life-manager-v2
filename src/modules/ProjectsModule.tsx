@@ -41,7 +41,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
     [kind],
     []
   );
-  const spheres = useLiveQuery(() => db.sphere_of_life.filter((s) => !s.is_deleted && !s.is_system).sortBy('sort_order'), [], []);
+  const spheres = useLiveQuery(() => db.sphere_of_life.filter((s) => !s.is_deleted && (kind==='microsphere'||!s.is_system)).sortBy('sort_order'), [kind], []);
   const tasks = useLiveQuery(() => db.task.filter((t) => !t.is_deleted).toArray(), [], []);
   const timeLogs = useLiveQuery(() => db.accounting_time.filter((t) => !t.is_deleted).toArray(), [], []);
 
