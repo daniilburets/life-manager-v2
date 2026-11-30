@@ -18,8 +18,8 @@ type StatusPreset = 'actual' | 'planned' | 'inbox' | 'in_progress' | 'done' | 'f
 export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const today = localDay();
   const [viewMode, setViewMode] = useState<ViewMode>('list');
-  const [statusPreset, setStatusPreset] = useState<StatusPreset>('actual');
-  const [dateFilter,setDateFilter]=useState('');
+  const [statusPreset, setStatusPreset] = useState<StatusPreset>('all');
+  const [dateFilter,setDateFilter]=useState('0');
   const [customDate,setCustomDate]=useState(localDay());
   const filterDate=dateFilter==='custom'?customDate:dateFilter===''?'':localDay(Number(dateFilter));
   const [sphereFilter, setSphereFilter] = useState('');
