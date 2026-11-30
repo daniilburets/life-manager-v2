@@ -242,7 +242,13 @@ export interface FoodStock extends BaseEntity {
   status: 'in_stock' | 'opened' | 'finished' | 'discarded';
 }
 
+export interface InventoryCategory extends BaseEntity { name:string; }
+export interface IntakeDirectory extends BaseEntity { name:string; category:'medication'|'vitamin'|'supplement'|'alcohol'|'nicotine'|'other'; default_unit:string; }
+export interface DailyIntakeLog extends BaseEntity { logged_at:string; intake_id:string; dosage:number; unit:string; note?:string|null; }
 export interface StorageLocation extends BaseEntity {
+  dimensions?:string|null;
+  icon_or_photo?:string|null;
+  color_hex?:string|null;
   name: string;
   parent_id?: string | null;
   location_type: 'apartment' | 'room' | 'furniture' | 'shelf' | 'box';
@@ -254,6 +260,7 @@ export interface StorageLocation extends BaseEntity {
 }
 
 export interface InventoryItem extends BaseEntity {
+  expiration_date?:string|null;
   name: string;
   quantity: number;
   unit: string;
@@ -383,6 +390,7 @@ export type TabKey =
   | 'products'
   | 'consumables'
   | 'inventory'
+  | 'storage'
   | 'reading'
   | 'correlations';
 
@@ -397,6 +405,7 @@ export const APP_TABS: { key: TabKey; label: string; group: string }[] = [
   { key: 'finances', label: 'Финансы и чеки', group: 'Ресурсы' },
   { key: 'wishlist', label: 'Wish-лист', group: 'Ресурсы' },
   { key: 'inventory', label: 'Склад / Инвентарь', group: 'Ресурсы' },
+  { key: 'storage', label: 'Места хранения', group: 'Ресурсы' },
   { key: 'consumables', label: 'Расходники', group: 'Ресурсы' },
   { key: 'food_diary', label: 'Дневник питания', group: 'Питание' },
   { key: 'food_stock', label: 'Холодильник / Запасы', group: 'Питание' },
