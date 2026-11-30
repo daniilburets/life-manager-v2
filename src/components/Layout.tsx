@@ -93,13 +93,12 @@ export const Layout: React.FC<LayoutProps> = ({
   };
 
   async function stopActiveTimer() {
-    if (!activeTimer) return;
-    const endedAt = new Date().toISOString();
-    const durationSec = Math.max(1, Math.floor((Date.parse(endedAt) - Date.parse(activeTimer.started_at)) / 1000));
-    await upsertLocal('accounting_time', {
-      ...activeTimer,
-      ended_at: endedAt,
-      duration_sec: durationSec,
+    if(!activeTimer)return;
+    await db.transaction('rw',db.accounting_time,db.sync_queue,async()=>{
+      const current=await db.accounting_time.get(activeTimer.id);
+      if(!current||current.is_deleted||current.ended_at)return;
+      const endedAt=new Date().toISOString();
+      await upsertLocal('accounting_time',{...current,ended_at:endedAt,duration_sec:Math.max(0,Math.floor((Date.parse(endedAt)-Date.parse(current.started_at))/1000))});
     });
   }
 
