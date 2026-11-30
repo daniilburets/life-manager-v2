@@ -3,10 +3,11 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Receipt as ReceiptIcon, Edit2, Trash2 } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal, softDeleteLocal } from '../lib/db';
-import { Account, ReceiptItem, Transaction } from '../types/models';
+import { Receipt, ReceiptItem, Transaction } from '../types/models';
 import type { ShellProps } from '../types/shell';
 
 interface SmartLine {
+  id?:string;
   item_name: string;
   quantity: number;
   unit: string;
@@ -23,11 +24,17 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const [txError,setTxError]=useState('');
   const [txOpen, setTxOpen] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
+  const [receiptView,setReceiptView]=useState<Receipt|null>(null);
+  const [receiptEdit,setReceiptEdit]=useState<Receipt|null>(null);
+  const [receiptDate,setReceiptDate]=useState('');
+  const [receiptComment,setReceiptComment]=useState('');
+  const [receiptError,setReceiptError]=useState('');
 
   const accounts = useLiveQuery(() => db.accounts.filter((a) => !a.is_deleted).sortBy('sort_order'), [], []);
   const transactions = useLiveQuery(() => db.transactions.filter((t) => !t.is_deleted).reverse().sortBy('occurred_at'), [], []);
   const receipts = useLiveQuery(() => db.receipts.filter((r) => !r.is_deleted).reverse().sortBy('purchased_at'), [], []);
 
+  const receiptItems=useLiveQuery(()=>db.receipt_items.filter(i=>!i.is_deleted).toArray(),[],[]);
   const projects = useLiveQuery(() => db.projects.toArray(), [], []);
   const journalAccounts = useLiveQuery(() => db.accounts.toArray(), [], []);
   const accountName=(id?:string|null)=>id?(journalAccounts.find(a=>a.id===id)?.name||'Неизвестный счёт'):'';
@@ -120,67 +127,52 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
     });}catch(err){alert(err instanceof Error?err.message:'Ошибка удаления');}finally{setSaving(false);}
   }
 
-  async function saveSmartReceipt(e: React.FormEvent) {
-    e.preventDefault();
-    const accId = receiptAccId || accounts[0]?.id;
-    const validLines = lines.filter((l) => l.item_name.trim() && l.unit_price > 0);
-    if (!storeName.trim() || !accId || validLines.length === 0) return;
-
-    const total = validLines.reduce((sum, l) => sum + l.quantity * l.unit_price, 0);
-    const now = new Date().toISOString();
-
-    const receipt = await upsertLocal('receipts', {
-      purchased_at: now,
-      store_name: storeName.trim(),
-      total_amount: total,
-      currency: 'RUB',
-      account_id: accId,
-      status: 'distributed',
-    });
-
-    await upsertLocal('transactions', {
-      occurred_at: now,
-      title: `Чек: ${storeName.trim()}`,
-      tx_type: 'expense',
-      amount: total,
-      currency: 'RUB',
-      from_account_id: accId,
-      category: 'Чек',
-      receipt_id: receipt.id,
-    });
-
-    const acc = accounts.find((a) => a.id === accId);
-    if (acc) await upsertLocal<Account>('accounts', { ...acc, balance: Number(acc.balance) - total });
-
-    for (const line of validLines) {
-      await upsertLocal('receipt_items', {
-        receipt_id: receipt.id,
-        item_name: line.item_name.trim(),
-        quantity: line.quantity,
-        unit: line.unit,
-        unit_price: line.unit_price,
-        target_module: line.target_module,
-      });
-
-      if (line.target_module === 'inventory' || line.target_module === 'consumable') {
-        await upsertLocal('inventory_items', {
-          name: line.item_name.trim(),
-          quantity: line.quantity,
-          unit: line.unit,
-          purchase_price: line.unit_price,
-          purchase_date: now.slice(0, 10),
-          status: 'in_use',
-          is_consumable: line.target_module === 'consumable',
-          min_stock_threshold: line.target_module === 'consumable' ? 1 : 0,
-          receipt_id: receipt.id,
-          tags: [],
-        });
+  function openReceipt(r?:Receipt){
+    setReceiptEdit(r||null);setReceiptView(null);setReceiptError('');
+    setStoreName(r?.store_name||'');setReceiptAccId(r?.account_id||accounts[0]?.id||'');setReceiptDate(dateInput(r?new Date(r.purchased_at):new Date()));setReceiptComment(r?.comment||'');
+    setLines(r?receiptItems.filter(i=>i.receipt_id===r.id).map(i=>({id:i.id,item_name:i.item_name,quantity:Number(i.quantity),unit:i.unit,unit_price:Number(i.unit_price),target_module:i.target_module})): [{item_name:'',quantity:1,unit:'шт',unit_price:0,target_module:'none'}]);
+    setReceiptOpen(true);
+  }
+  function lockedLine(line:SmartLine){return Boolean(receiptEdit&&line.id&&receiptItems.find(i=>i.id===line.id&&(i.target_module!=='none'||i.product_id||i.inventory_item_id||i.wishlist_item_id)));}
+  const receiptTotal=lines.length?Math.round(lines.reduce((sum,l)=>sum+l.quantity*l.unit_price,0)*100)/100:Number(receiptEdit?.total_amount||0);
+  async function saveSmartReceipt(e:React.FormEvent){
+    e.preventDefault();if(saving)return;
+    if(!storeName.trim()||!receiptAccId||!receiptDate||(!receiptEdit&&!lines.length)||lines.some(l=>!l.item_name.trim()||!l.unit.trim()||!Number.isFinite(l.quantity)||l.quantity<=0||!Number.isFinite(l.unit_price)||l.unit_price<0)){setReceiptError('Проверьте магазин, счёт, дату и все позиции.');return;}
+    setSaving(true);setReceiptError('');
+    try{await db.transaction('rw',[db.receipts,db.receipt_items,db.accounts,db.transactions,db.inventory_items,db.sync_queue],async()=>{
+      const old=receiptEdit?await db.receipts.get(receiptEdit.id):undefined;
+      if(receiptEdit&&(!old||old.is_deleted))throw Error('Чек не найден');
+      const acc=await db.accounts.get(receiptAccId);
+      if(!acc||acc.is_deleted)throw Error('Счёт недоступен');
+      if(old&&old.currency!==acc.currency)throw Error('Выберите счёт в валюте исходного чека');
+      const date=old?new Date(old.purchased_at):new Date();const [y,m,d]=receiptDate.split('-').map(Number);date.setFullYear(y,m-1,d);const purchasedAt=date.toISOString();
+      const existing=old?await db.receipt_items.where('receipt_id').equals(old.id).filter(i=>!i.is_deleted).toArray():[];
+      const linked=old?await db.transactions.where('receipt_id').equals(old.id).filter(t=>!t.is_deleted).toArray():[];
+      // Preserve receipt discounts/rounding not represented by item lines.
+      const oldLinesTotal=existing.reduce((sum,l)=>sum+Number(l.quantity)*Number(l.unit_price),0);
+      const total=old?Math.round((Number(old.total_amount)+lines.reduce((sum,l)=>sum+l.quantity*l.unit_price,0)-oldLinesTotal)*100)/100:receiptTotal;
+      if(!Number.isFinite(total)||total<0)throw Error('Итоговая сумма не может быть отрицательной');
+      for(const item of existing){const line=lines.find(l=>l.id===item.id);if(item.target_module!=='none'||item.product_id||item.inventory_item_id||item.wishlist_item_id){if(!line||line.item_name!==item.item_name||line.quantity!==Number(item.quantity)||line.unit_price!==Number(item.unit_price)||line.unit!==item.unit||line.target_module!==item.target_module)throw Error('Распределённые позиции нельзя менять, чтобы не нарушить учёт запасов и вещей.');}}
+      if(old&&linked.length!==1&&(total!==Number(old.total_amount)||receiptAccId!==old.account_id))throw Error('У чека нет единственной связанной операции. Изменение суммы или счёта заблокировано.');
+      if(linked.some(t=>t.tx_type!=='expense'||t.currency!==acc.currency))throw Error('Связанная операция не соответствует чеку.');
+      const receipt=await upsertLocal<Receipt>('receipts',{...(old||{}),purchased_at:purchasedAt,store_name:storeName.trim(),total_amount:total,currency:acc.currency,account_id:acc.id,status:old?.status||'distributed',comment:receiptComment.trim()||null});
+      const oldTx=linked[0];
+      if(!old||linked.length===1){
+        const next={...(oldTx||{}),occurred_at:purchasedAt,title:'Чек: '+storeName.trim(),tx_type:'expense' as const,amount:total,currency:acc.currency,from_account_id:acc.id,category:oldTx?.category||'Чек',receipt_id:receipt.id};
+        const deltas=new Map<string,number>();if(oldTx)effects(oldTx,-1,deltas);effects(next,1,deltas);await applyDeltas(deltas);await upsertLocal('transactions',next);
       }
-    }
-
-    setStoreName('');
-    setLines([{ item_name: '', quantity: 1, unit: 'шт', unit_price: 0, target_module: 'none' }]);
-    setReceiptOpen(false);
+      for(const item of existing)if(!lines.some(l=>l.id===item.id))await softDeleteLocal('receipt_items',item.id);
+      for(const line of lines){
+        const previous=existing.find(i=>i.id===line.id);
+        if(old&&!previous&&line.target_module!=='none')throw Error('Новые позиции в проведённом чеке доступны только как расход.');
+        if(previous&&previous.target_module!==line.target_module)throw Error('Изменение назначения проведённой позиции недоступно.');
+        let inventoryId=previous?.inventory_item_id||null;
+        if(!old&&(line.target_module==='inventory'||line.target_module==='consumable')){
+          const inventory=await upsertLocal('inventory_items',{name:line.item_name.trim(),quantity:line.quantity,unit:line.unit,purchase_price:line.unit_price,purchase_date:receiptDate,status:'in_use',is_consumable:line.target_module==='consumable',min_stock_threshold:line.target_module==='consumable'?1:0,receipt_id:receipt.id,tags:[]});inventoryId=inventory.id;
+        }
+        await upsertLocal('receipt_items',{...(previous||{}),receipt_id:receipt.id,item_name:line.item_name.trim(),quantity:line.quantity,unit:line.unit,unit_price:line.unit_price,target_module:line.target_module,inventory_item_id:inventoryId});
+      }
+    });setReceiptOpen(false);}catch(err){setReceiptError(err instanceof Error?err.message:String(err));}finally{setSaving(false);}
   }
 
   const sidebar = (
@@ -200,7 +192,7 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
         <button className="btn-primary w-full" onClick={() => openTx()}>
           <Plus className="w-3.5 h-3.5" /> Новая операция / Перевод
         </button>
-        <button className="btn-secondary w-full" onClick={() => { setReceiptAccId(accounts[0]?.id || ''); setReceiptOpen(true); }}>
+        <button className="btn-secondary w-full" onClick={() => openReceipt()}>
           <ReceiptIcon className="w-3.5 h-3.5" /> Добавить чек
         </button>
       </div>
@@ -236,7 +228,7 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
         <div className="card overflow-x-auto space-y-2">
           <div className="flex justify-between items-center text-xs"><span>Операций: {journalRows.length} из {transactions.length}</span><button className="btn-secondary" onClick={()=>setJournalFilters({})}>Сбросить фильтры</button></div>
           <table className="w-full text-xs border-collapse"><thead><tr className="border-b border-ink">{journalColumns.map(c=><th key={c.key} className="p-2 text-left"><button onClick={()=>setJournalSort({key:c.key,desc:journalSort.key===c.key?!journalSort.desc:false})}>{c.label} {journalSort.key===c.key?(journalSort.desc?'↓':'↑'):'↕'}</button><input className="input min-w-[100px] mt-1" aria-label={'Фильтр '+c.label} placeholder="Фильтр" value={journalFilters[c.key]||''} onChange={e=>setJournalFilters({...journalFilters,[c.key]:e.target.value})}/></th>)}<th>Действия</th></tr></thead>
-          <tbody>{journalRows.map(t=><tr key={t.id} className="border-b border-border">{journalColumns.map(c=><td key={c.key} className="p-2">{c.display?c.display(t):c.value(t)||'—'}</td>)}<td className="whitespace-nowrap"><button disabled={saving} className="btn-ghost p-1" title="Редактировать" onClick={()=>openTx(t)}><Edit2 size={14}/></button><button disabled={saving} className="btn-ghost p-1" title="Удалить" onClick={()=>removeTx(t)}><Trash2 size={14}/></button></td></tr>)}</tbody></table>
+          <tbody>{journalRows.map(t=><tr key={t.id} className="border-b border-border">{journalColumns.map(c=><td key={c.key} className="p-2">{c.display?c.display(t):c.value(t)||'—'}</td>)}<td className="whitespace-nowrap"><button disabled={saving} className="btn-ghost p-1" title="Редактировать" onClick={()=>{const receipt=receipts.find(r=>r.id===t.receipt_id);if(receipt)setReceiptView(receipt);else openTx(t);}}><Edit2 size={14}/></button><button disabled={saving} className="btn-ghost p-1" title="Удалить" onClick={()=>removeTx(t)}><Trash2 size={14}/></button></td></tr>)}</tbody></table>
           {journalRows.length===0 && <p className="text-ink-muted">Нет операций по выбранным фильтрам.</p>}
         </div>
       )}
@@ -244,13 +236,13 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
       {view === 'receipts' && (
         <div className="space-y-2">
           {receipts.map((r) => (
-            <div key={r.id} className="card flex justify-between text-xs">
+            <button type="button" key={r.id} className="card w-full flex justify-between text-left text-xs hover:bg-surface-muted" onClick={()=>setReceiptView(r)}>
               <div>
                 <p className="font-semibold">{r.store_name}</p>
                 <p className="text-ink-muted font-mono">{r.purchased_at.slice(0, 16).replace('T', ' ')}</p>
               </div>
-              <p className="font-mono font-bold text-sm">{Number(r.total_amount).toLocaleString('ru-RU')} ₽</p>
-            </div>
+              <p className="font-mono font-bold text-sm">{Number(r.total_amount).toLocaleString('ru-RU')} {r.currency}</p>
+            </button>
           ))}
         </div>
       )}
@@ -292,42 +284,41 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
         </div>
       )}
 
+      {receiptView&&<div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"><section className="card max-w-2xl w-full max-h-[90vh] overflow-y-auto space-y-4" role="dialog" aria-modal="true"><div className="flex justify-between"><h2>{receiptView.store_name}</h2><button className="btn-ghost" onClick={()=>setReceiptView(null)} aria-label="Закрыть">×</button></div><p className="text-xs text-ink-muted">{new Date(receiptView.purchased_at).toLocaleString('ru-RU')} · {accountName(receiptView.account_id)}</p><p className="text-2xl font-bold">{Number(receiptView.total_amount).toLocaleString('ru-RU')} {receiptView.currency}</p>{receiptView.comment&&<p>{receiptView.comment}</p>}<div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr><th>Позиция</th><th>Кол-во</th><th>Цена</th><th>Сумма</th></tr></thead><tbody>{receiptItems.filter(i=>i.receipt_id===receiptView.id).map(i=><tr key={i.id}><td>{i.item_name}</td><td>{i.quantity} {i.unit}</td><td>{i.unit_price}</td><td>{(Number(i.quantity)*Number(i.unit_price)).toLocaleString('ru-RU')}</td></tr>)}</tbody></table></div>{!receiptItems.some(i=>i.receipt_id===receiptView.id)&&<p className="text-xs text-ink-muted">В чеке нет сохранённых позиций.</p>}<div className="flex justify-center gap-2"><button className="btn-secondary" onClick={()=>setReceiptView(null)}>Закрыть</button><button className="btn-primary" onClick={()=>openReceipt(receiptView)}>Редактировать</button></div></section></div>}
       {receiptOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form onSubmit={saveSmartReceipt} className="card w-full max-w-2xl max-h-[90vh] overflow-y-auto space-y-3 text-xs">
-            <h2 className="text-base font-semibold">Умный чек (ручной ввод без QR/OCR)</h2>
+            <h2 className="text-base font-semibold">{receiptEdit?"Редактировать чек":"Умный чек (ручной ввод без QR/OCR)"}</h2>
             <div className="grid grid-cols-2 gap-2">
               <input className="input" required placeholder="Магазин" value={storeName} onChange={(e) => setStoreName(e.target.value)} />
               <select className="input" value={receiptAccId} onChange={(e) => setReceiptAccId(e.target.value)}>
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </div>
+            <label>Дата покупки<input required type="date" className="input" value={receiptDate} onChange={e=>setReceiptDate(e.target.value)}/></label><label>Комментарий<textarea className="input" value={receiptComment} onChange={e=>setReceiptComment(e.target.value)}/></label>{receiptEdit&&<p className="text-ink-muted">Позиции, распределённые по другим модулям, защищены от изменения. Скидки и округления исходного чека сохраняются.</p>}
             <div className="space-y-2">
               {lines.map((line, idx) => (
-                <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
-                  <input className="input col-span-4" placeholder="Позиция" value={line.item_name} onChange={(e) => setLines(lines.map((l, i) => i === idx ? { ...l, item_name: e.target.value } : l))} />
-                  <input type="number" className="input col-span-2" placeholder="Кол-во" value={line.quantity} onChange={(e) => setLines(lines.map((l, i) => i === idx ? { ...l, quantity: Number(e.target.value) } : l))} />
-                  <input type="number" className="input col-span-2" placeholder="Цена" value={line.unit_price} onChange={(e) => setLines(lines.map((l, i) => i === idx ? { ...l, unit_price: Number(e.target.value) } : l))} />
-                  <select className="input col-span-4" value={line.target_module} onChange={(e) => setLines(lines.map((l, i) => i === idx ? { ...l, target_module: e.target.value as SmartLine['target_module'] } : l))}>
-                    <option value="none">Только расход</option>
-                    <option value="food_stock">В холодильник</option>
-                    <option value="consumable">В расходники</option>
-                    <option value="inventory">В инвентарь</option>
-                    <option value="wishlist">Закрыть Wish-лист</option>
-                  </select>
+                <div key={line.id||idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <input className="input sm:col-span-4" required disabled={lockedLine(line)} placeholder="Позиция" value={line.item_name} onChange={e=>setLines(lines.map((l,i)=>i===idx?{...l,item_name:e.target.value}:l))}/>
+                  <input type="number" min=".01" step=".01" className="input sm:col-span-2" required disabled={lockedLine(line)} aria-label="Количество" value={line.quantity} onChange={e=>setLines(lines.map((l,i)=>i===idx?{...l,quantity:Number(e.target.value)}:l))}/>
+                  <input className="input sm:col-span-2" required disabled={lockedLine(line)} aria-label="Единица" value={line.unit} onChange={e=>setLines(lines.map((l,i)=>i===idx?{...l,unit:e.target.value}:l))}/>
+                  <input type="number" min="0" step=".01" className="input sm:col-span-2" required disabled={lockedLine(line)} aria-label="Цена" value={line.unit_price} onChange={e=>setLines(lines.map((l,i)=>i===idx?{...l,unit_price:Number(e.target.value)}:l))}/>
+                  <button type="button" className="btn-ghost sm:col-span-2" disabled={lockedLine(line)} aria-label="Удалить позицию" onClick={()=>setLines(lines.filter((_,i)=>i!==idx))}>×</button>
+                  <select className="input sm:col-span-12" disabled={Boolean(receiptEdit)} value={line.target_module} onChange={e=>setLines(lines.map((l,i)=>i===idx?{...l,target_module:e.target.value as SmartLine['target_module']}:l))}><option value="none">Только расход</option><option value="inventory">В инвентарь</option><option value="consumable">В расходники</option>{receiptEdit&&<><option value="food_stock">В холодильник</option><option value="wishlist">Wish-лист</option></>}</select>
                 </div>
               ))}
               <button type="button" className="btn-secondary text-xs" onClick={() => setLines([...lines, { item_name: '', quantity: 1, unit: 'шт', unit_price: 0, target_module: 'none' }])}>
                 + Добавить позицию
               </button>
             </div>
-            <div className="flex justify-between items-center pt-2 border-t border-border">
+            {receiptError&&<p className="text-red-700" role="alert">{receiptError}</p>}
+            <div className="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-border">
               <span className="font-mono font-bold">
-                Итого: {lines.reduce((s, l) => s + l.quantity * l.unit_price, 0).toLocaleString('ru-RU')} ₽
+                Итого: {(receiptEdit?Number(receiptEdit.total_amount)+lines.reduce((a,l)=>a+l.quantity*l.unit_price,0)-receiptItems.filter(i=>i.receipt_id===receiptEdit.id).reduce((a,l)=>a+Number(l.quantity)*Number(l.unit_price),0):receiptTotal).toLocaleString('ru-RU')} {accounts.find(a=>a.id===receiptAccId)?.currency||'RUB'}
               </span>
               <div className="flex gap-2">
                 <button type="button" className="btn-secondary" onClick={() => setReceiptOpen(false)}>Отмена</button>
-                <button type="submit" className="btn-primary">Провести чек</button>
+                <button type="submit" disabled={saving} className="btn-primary">{receiptEdit?"Сохранить":"Провести чек"}</button>
               </div>
             </div>
           </form>
