@@ -100,6 +100,8 @@ export interface DailyBiometrics extends BaseEntity {
 }
 
 export interface DailyHabit extends BaseEntity {
+  consumable_id?: string | null;
+  consumable_quantity?: number;
   sort_order?: number | null;
   project_id?: string | null;
   reward_xp?: number;
@@ -115,6 +117,11 @@ export interface DailyHabit extends BaseEntity {
 }
 
 export interface DailyHabitLog extends BaseEntity {
+  effect_revision?: number;
+  applied_xp?: number;
+  applied_sapphires?: number;
+  applied_consumable_id?: string | null;
+  applied_consumable_quantity?: number;
   habit_id: string;
   log_date: string;
   status: 'done' | 'skipped' | 'failed';

@@ -84,6 +84,7 @@ export const App: React.FC = () => {
 
   const shell: ShellProps = {
     activeTab,
+    localOnly,
     onSelectTab: setActiveTab,
     syncing,
     onManualSync: ()=>void runSync(true),
