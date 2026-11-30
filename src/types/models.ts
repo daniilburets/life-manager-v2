@@ -199,6 +199,7 @@ export interface SalaryLog extends BaseEntity {
 }
 
 export interface ProductDirectory extends BaseEntity {
+  photo_url?: string | null;
   name: string;
   category?: string | null;
   calories: number;
