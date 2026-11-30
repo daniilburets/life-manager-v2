@@ -11,6 +11,7 @@ interface LayoutProps {
   sidebarContent: React.ReactNode;
   children: React.ReactNode;
   syncing: boolean;
+  syncError?: string;
   onManualSync: () => void;
   onSignOut?: () => void;
 }
@@ -28,6 +29,7 @@ export const Layout: React.FC<LayoutProps> = ({
   sidebarContent,
   children,
   syncing,
+  syncError,
   onManualSync,
   onSignOut,
 }) => {
@@ -117,7 +119,7 @@ export const Layout: React.FC<LayoutProps> = ({
         <header className="lm-header sticky top-0 z-30">
           <div className="lm-header-main">
             <div className="flex items-center gap-2 min-w-0"><button type="button" className="md:hidden btn-ghost" aria-label="Открыть меню" onClick={()=>setDrawerOpen(true)}><Menu size={23}/></button><select className="input lm-module-select" value={activeTab} onChange={e=>selectModule(e.target.value as TabKey)} aria-label="Выбор модуля">{APP_TABS.map(t=><option key={t.key} value={t.key}>{labels[t.key]}</option>)}</select></div>
-            <div className="flex items-center gap-2"><button type="button" className="btn-secondary lm-tools-toggle" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)}><SlidersHorizontal size={17}/> <span>Инструменты</span></button><button type="button" onClick={onManualSync} className="btn-ghost" title={isOnline?'Синхронизировать с Supabase':'Офлайн-режим'} aria-label="Синхронизировать">{isOnline?<Wifi size={16}/>:<WifiOff size={16}/>}<RefreshCw size={16} className={syncing?'animate-spin':''}/>{pendingCount>0&&<span>{pendingCount}</span>}</button>{onSignOut&&<button type="button" onClick={onSignOut} className="btn-ghost" title="Выйти" aria-label="Выйти"><LogOut size={18}/></button>}</div>
+            <div className="flex items-center gap-2"><button type="button" className="btn-secondary lm-tools-toggle" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)}><SlidersHorizontal size={17}/> <span>Инструменты</span></button><button type="button" onClick={onManualSync} className="btn-ghost" title={syncError|| (isOnline?'Синхронизировать с Supabase':'Офлайн-режим')} aria-label="Синхронизировать">{isOnline?<Wifi size={16}/>:<WifiOff size={16}/>}<RefreshCw size={16} className={syncing?'animate-spin':''}/>{pendingCount>0&&<span>{pendingCount}</span>}{syncError&&<span className="text-red-700" aria-label="Ошибка синхронизации">!</span>}</button>{onSignOut&&<button type="button" onClick={onSignOut} className="btn-ghost" title="Выйти" aria-label="Выйти"><LogOut size={18}/></button>}</div>
           </div>
           <div className="lm-header-data">
             <div className="lm-metrics">
