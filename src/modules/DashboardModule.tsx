@@ -1,13 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Play, Receipt, Smile, PackagePlus, AlertTriangle, CheckSquare, Clock, Folder, Wallet, CalendarDays, Gift } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal } from '../lib/db';
-import { MOOD_LEVELS, todayISO } from '../types/models';
+import { MOOD_LEVELS } from '../types/models';
 import type { ShellProps } from '../types/shell';
 
 export const DashboardModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
-  const today = todayISO();
+  const [tick,setTick]=useState(Date.now());
+  useEffect(()=>{const id=window.setInterval(()=>setTick(Date.now()),15000);return ()=>window.clearInterval(id);},[]);
+  const now=new Date(tick);
+  const today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
   const [visible, setVisible] = useState({
     today: true,
     timer: true,
@@ -22,7 +25,7 @@ export const DashboardModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const tasks = useLiveQuery(() => db.task.filter((t) => !t.is_deleted).toArray(), [], []);
   const habits = useLiveQuery(() => db.daily_habits.filter((h) => !h.is_deleted && h.is_active).toArray(), [], []);
   const habitLogs = useLiveQuery(() => db.daily_habit_logs.where('log_date').equals(today).filter((l) => !l.is_deleted).toArray(), [today], []);
-  const timeLogs = useLiveQuery(() => db.accounting_time.filter((t) => !t.is_deleted && t.started_at.startsWith(today)).toArray(), [today], []);
+  const timeLogs = useLiveQuery(() => db.accounting_time.filter(t=>!t.is_deleted).toArray(), [], []);
   const moods = useLiveQuery(() => db.mood_logs.filter((m) => !m.is_deleted && m.logged_at.startsWith(today)).toArray(), [today], []);
   const food = useLiveQuery(() => db.food_diary.filter((f) => !f.is_deleted && f.eaten_at.startsWith(today)).toArray(), [today], []);
   const foodStock = useLiveQuery(() => db.food_stock.filter((f) => !f.is_deleted && f.status !== 'finished' && f.status !== 'discarded').toArray(), [], []);
@@ -32,12 +35,11 @@ export const DashboardModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
 
   const accounts = useLiveQuery(()=>db.accounts.filter(a=>!a.is_deleted&&!a.is_archived).toArray(),[],[]);
   const recent = useLiveQuery(()=>db.transactions.filter(t=>!t.is_deleted).reverse().sortBy('occurred_at'),[],[]);
-  const weekLogs = useLiveQuery(()=>db.accounting_time.filter(t=>!t.is_deleted&&!!t.ended_at).toArray(),[],[]);
-  const now=new Date();
+  const weekLogs=timeLogs;
   const localDate=(d:Date)=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
   const monday=new Date(now.getFullYear(),now.getMonth(),now.getDate()-((now.getDay()+6)%7));
   const weekDays=Array.from({length:7},(_,i)=>new Date(monday.getFullYear(),monday.getMonth(),monday.getDate()+i));
-  const weekly=weekDays.map(d=>{const end=new Date(d.getFullYear(),d.getMonth(),d.getDate()+1);return weekLogs.reduce((a,l)=>a+Math.max(0,Math.min(Date.parse(l.ended_at||''),end.getTime())-Math.max(Date.parse(l.started_at),d.getTime()))/3600000,0);});
+  const weekly=weekDays.map(d=>{const end=new Date(d.getFullYear(),d.getMonth(),d.getDate()+1);return weekLogs.reduce((a,l)=>a+Math.max(0,Math.min(Math.min(tick,Date.parse(l.ended_at||now.toISOString())),end.getTime())-Math.max(Date.parse(l.started_at),d.getTime()))/3600000,0);});
   const weekMax=Math.max(1,...weekly);
   const monthFirst=new Date(now.getFullYear(),now.getMonth(),1);
   const monthDays=new Date(now.getFullYear(),now.getMonth()+1,0).getDate();
@@ -47,7 +49,7 @@ export const DashboardModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const doneToday = todayTasks.filter((t) => t.status === 'ВЫПОЛНЕНО').length;
 
   const trackedHours = Number(
-    (timeLogs.reduce((acc, s) => acc + (s.duration_sec || 0), 0) / 3600).toFixed(2)
+    (timeLogs.reduce((acc,s)=>acc+Math.max(0,Math.min(tick,Date.parse(s.ended_at||now.toISOString()),new Date(now.getFullYear(),now.getMonth(),now.getDate()+1).getTime())-Math.max(Date.parse(s.started_at),new Date(now.getFullYear(),now.getMonth(),now.getDate()).getTime())),0)/3600000).toFixed(2)
   );
   const trackedPct = Math.min(100, Math.round((trackedHours / 24) * 100));
 
