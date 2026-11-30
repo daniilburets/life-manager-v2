@@ -11,6 +11,7 @@ interface LayoutProps {
   sidebarContent: React.ReactNode;
   children: React.ReactNode;
   syncing: boolean;
+  syncError?: string;
   onManualSync: () => void;
   onSignOut?: () => void;
 }
@@ -28,6 +29,7 @@ export const Layout: React.FC<LayoutProps> = ({
   sidebarContent,
   children,
   syncing,
+  syncError,
   onManualSync,
   onSignOut,
 }) => {
@@ -52,7 +54,7 @@ export const Layout: React.FC<LayoutProps> = ({
     });setTimerDraft(null);}catch(e){setTimerError(e instanceof Error?e.message:String(e));}finally{setTimerSaving(false);}
   }
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [toolsOpen,setToolsOpen]=useState(false);
+  const [toolsOpen,setToolsOpen]=useState(true);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [tick, setTick] = useState(Date.now());
 
@@ -91,13 +93,12 @@ export const Layout: React.FC<LayoutProps> = ({
   };
 
   async function stopActiveTimer() {
-    if (!activeTimer) return;
-    const endedAt = new Date().toISOString();
-    const durationSec = Math.max(1, Math.floor((Date.parse(endedAt) - Date.parse(activeTimer.started_at)) / 1000));
-    await upsertLocal('accounting_time', {
-      ...activeTimer,
-      ended_at: endedAt,
-      duration_sec: durationSec,
+    if(!activeTimer)return;
+    await db.transaction('rw',db.accounting_time,db.sync_queue,async()=>{
+      const current=await db.accounting_time.get(activeTimer.id);
+      if(!current||current.is_deleted||current.ended_at)return;
+      const endedAt=new Date().toISOString();
+      await upsertLocal('accounting_time',{...current,ended_at:endedAt,duration_sec:Math.max(0,Math.floor((Date.parse(endedAt)-Date.parse(current.started_at))/1000))});
     });
   }
 
@@ -107,7 +108,7 @@ export const Layout: React.FC<LayoutProps> = ({
 
   const labels:Record<TabKey,string>={dashboard:'Главная',tasks:'Задачи',time:'Трекер времени',projects:'Проекты',microspheres:'Микросферы',day:'День и привычки',mood:'Настроение',finances:'Трекер финансов',wishlist:'Wish-лист',inventory:'Инвентарь',consumables:'Расходники',food_diary:'Дневник питания',food_stock:'Запасы продуктов',products:'Справочник продуктов',reading:'Чтение',correlations:'Корреляции'};
   const icons={dashboard:LayoutDashboard,tasks:ListTodo,time:Clock,projects:Folder,microspheres:Layers,day:CalendarDays,mood:Heart,finances:Wallet,wishlist:Gift,inventory:Package,consumables:Archive,food_diary:Utensils,food_stock:Refrigerator,products:BookOpen,reading:BookOpen,correlations:ChartNoAxesCombined};
-  function selectModule(key:TabKey){onSelectTab(key);setDrawerOpen(false);setToolsOpen(false);}
+  function selectModule(key:TabKey){onSelectTab(key);setDrawerOpen(false);setToolsOpen(true);}
   const navigation=<><button type="button" className="lm-brand" onClick={()=>selectModule('dashboard')} title="На главную">LIFE<span>OS</span></button><nav className="lm-nav" aria-label="Подсистемы">{APP_TABS.map((tab,i)=>{const Icon=icons[tab.key];return <React.Fragment key={tab.key}>{(i===0||APP_TABS[i-1].group!==tab.group)&&<p className="lm-nav-group">{tab.group}</p>}<button type="button" aria-current={activeTab===tab.key?'page':undefined} onClick={()=>selectModule(tab.key)}><Icon size={18} strokeWidth={1.7}/><span>{labels[tab.key]}</span>{activeTab===tab.key&&<ChevronRight className="lm-nav-arrow" size={15}/>}</button></React.Fragment>})}</nav><div className="lm-nav-footer"><span className={isOnline?'lm-online-dot':'lm-offline-dot'}/>{isOnline?'В сети':'Офлайн'}{pendingCount>0&&<span> · {pendingCount} в очереди</span>}</div></>;
   return (
     <div className="lm-shell min-h-screen bg-surface text-ink safe-top safe-bottom">
@@ -117,7 +118,7 @@ export const Layout: React.FC<LayoutProps> = ({
         <header className="lm-header sticky top-0 z-30">
           <div className="lm-header-main">
             <div className="flex items-center gap-2 min-w-0"><button type="button" className="md:hidden btn-ghost" aria-label="Открыть меню" onClick={()=>setDrawerOpen(true)}><Menu size={23}/></button><select className="input lm-module-select" value={activeTab} onChange={e=>selectModule(e.target.value as TabKey)} aria-label="Выбор модуля">{APP_TABS.map(t=><option key={t.key} value={t.key}>{labels[t.key]}</option>)}</select></div>
-            <div className="flex items-center gap-2"><button type="button" className="btn-secondary lm-tools-toggle" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)}><SlidersHorizontal size={17}/> <span>Инструменты</span></button><button type="button" onClick={onManualSync} className="btn-ghost" title={isOnline?'Синхронизировать с Supabase':'Офлайн-режим'} aria-label="Синхронизировать">{isOnline?<Wifi size={16}/>:<WifiOff size={16}/>}<RefreshCw size={16} className={syncing?'animate-spin':''}/>{pendingCount>0&&<span>{pendingCount}</span>}</button>{onSignOut&&<button type="button" onClick={onSignOut} className="btn-ghost" title="Выйти" aria-label="Выйти"><LogOut size={18}/></button>}</div>
+            <div className="flex items-center gap-2"><button type="button" className="btn-secondary lm-tools-toggle" aria-expanded={toolsOpen} onClick={()=>setToolsOpen(v=>!v)}><SlidersHorizontal size={17}/> <span>Инструменты</span></button><button type="button" onClick={onManualSync} className="btn-ghost" title={syncError|| (isOnline?'Синхронизировать с Supabase':'Офлайн-режим')} aria-label="Синхронизировать">{isOnline?<Wifi size={16}/>:<WifiOff size={16}/>}<RefreshCw size={16} className={syncing?'animate-spin':''}/>{pendingCount>0&&<span>{pendingCount}</span>}{syncError&&<span className="text-red-700" aria-label="Ошибка синхронизации">!</span>}</button>{onSignOut&&<button type="button" onClick={onSignOut} className="btn-ghost" title="Выйти" aria-label="Выйти"><LogOut size={18}/></button>}</div>
           </div>
           <div className="lm-header-data">
             <div className="lm-metrics">

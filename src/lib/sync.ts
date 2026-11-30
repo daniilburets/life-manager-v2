@@ -1,3 +1,4 @@
+import type { AccountingTime } from '../types/models';
 import { db, SYNCABLE_TABLES, newId } from './db';
 import { supabase } from './supabase';
 
@@ -86,6 +87,40 @@ export async function ensureLocalSeedData(): Promise<void> {
   }
 }
 
+// Never reopen a timer that another device has already stopped. When two
+// devices start offline, keep the later start active and end the older at it.
+async function pushTimer(client:NonNullable<typeof supabase>,payload:Record<string,any>,uid:string){
+  const existing=await client.from('accounting_time').select('*').eq('user_id',uid).eq('id',payload.id).maybeSingle();
+  if(existing.error)throw existing.error;
+  if(existing.data?.is_deleted||existing.data?.ended_at&&!payload.ended_at&&!payload.is_deleted)return existing.data;
+  let next={...payload};
+  if(!next.ended_at&&!next.is_deleted){
+    const active=await client.from('accounting_time').select('*').eq('user_id',uid).is('ended_at',null).eq('is_deleted',false).neq('id',next.id).maybeSingle();
+    if(active.error)throw active.error;
+    if(active.data){
+      const other=active.data;
+      if(Date.parse(other.started_at)>=Date.parse(next.started_at)){
+        next={...next,ended_at:other.started_at};
+      }else{
+        const stopped=await client.from('accounting_time').update({ended_at:next.started_at}).eq('user_id',uid).eq('id',other.id).is('ended_at',null);
+        if(stopped.error)throw stopped.error;
+      }
+    }
+  }
+  // Existing active updates must not overwrite a concurrent stop.
+  if(existing.data&&!existing.data.ended_at&&!next.ended_at&&!next.is_deleted){
+    const result=await client.from('accounting_time').update(next).eq('user_id',uid).eq('id',next.id).is('ended_at',null).eq('is_deleted',false).select('*').maybeSingle();
+    if(result.error)throw result.error;
+    if(result.data)return result.data;
+    const latest=await client.from('accounting_time').select('*').eq('user_id',uid).eq('id',next.id).single();
+    if(latest.error)throw latest.error;
+    return latest.data;
+  }
+  const result=await client.from('accounting_time').upsert(next).select('*').single();
+  if(result.error)throw result.error;
+  return result.data;
+}
+
 export async function pushSyncQueue(): Promise<{ pushed: number; errors: number }> {
   if (!supabase || !navigator.onLine) return { pushed: 0, errors: 0 };
   const { data: sessionData } = await supabase.auth.getSession();
@@ -103,15 +138,21 @@ export async function pushSyncQueue(): Promise<{ pushed: number; errors: number 
     delete (cleanPayload as Record<string, unknown>).priority_score;
     delete (cleanPayload as Record<string, unknown>).line_total;
 
-    const { error } = await supabase.from(item.table_name).upsert(cleanPayload);
-    if (!error) {
-      if (item.id !== undefined) await db.sync_queue.delete(item.id);
-      pushed += 1;
-    } else {
-      errors += 1;
-      if (item.id !== undefined) {
-        await db.sync_queue.update(item.id, { retries: item.retries + 1 });
+    try{
+      const serverRow=item.table_name==='accounting_time'?await pushTimer(supabase,cleanPayload,userId):null;
+      if(item.table_name!=='accounting_time'){
+        const result=await supabase.from(item.table_name).upsert(cleanPayload);
+        if(result.error)throw result.error;
       }
+      await db.transaction('rw',db.table(item.table_name),db.sync_queue,async()=>{
+        if(item.id!==undefined)await db.sync_queue.delete(item.id);
+        if(serverRow&&!(await db.sync_queue.where('record_id').equals(item.record_id).toArray()).some(q=>q.table_name===item.table_name))await db.accounting_time.put(serverRow as AccountingTime);
+      });
+      pushed++;
+    }catch(error){
+      console.warn('Sync failed',item.table_name,error);
+      errors++;
+      if(item.id!==undefined)await db.sync_queue.update(item.id,{retries:item.retries+1});
     }
   }
   return { pushed, errors };
@@ -151,14 +192,14 @@ export async function pullFromSupabase(): Promise<void> {
         for(const row of data){
           if(pending.has(row.id))continue;
           const local=await tbl.get(row.id);
-          if(!local||Date.parse(row.updated_at)>=Date.parse(local.updated_at))await tbl.put(row);
+          if(!local||Date.parse(row.updated_at)>=Date.parse(local.updated_at)||(tableName==='accounting_time'&&!local.ended_at&&row.ended_at))await tbl.put(row);
         }
       });
       if(dictionary)remoteRows.push(...data);
       cursor=data[data.length-1].id;
     }
     if(!failed){
-      localStorage.setItem(key,next);
+      localStorage.setItem(key,new Date(Date.parse(next)-120000).toISOString());
       if(dictionary)dictionaries.set(tableName,remoteRows);
     }
   }
@@ -196,22 +237,31 @@ export function fullSync(): Promise<void> {
   return runningSync;
 }
 
+let timerPull:Promise<void>|null=null;
+export function refreshTimerState():Promise<void>{
+  if(timerPull)return timerPull;
+  timerPull=(async()=>{
+    const client=supabase;if(!client||!navigator.onLine)return;
+    const {data}=await client.auth.getSession();const uid=data.session?.user.id;if(!uid)return;
+    const local=await db.accounting_time.filter(t=>!t.is_deleted&&!t.ended_at).toArray();
+    const ids=local.map(t=>t.id);
+    const active=await client.from('accounting_time').select('*').eq('user_id',uid).eq('is_deleted',false).is('ended_at',null);
+    if(active.error)throw active.error;
+    const current=ids.length?await client.from('accounting_time').select('*').eq('user_id',uid).in('id',ids):{data:[],error:null};
+    if(current.error)throw current.error;
+    await db.transaction('rw',db.accounting_time,db.sync_queue,async()=>{
+      const pending=new Set((await db.sync_queue.where('table_name').equals('accounting_time').toArray()).map(q=>q.record_id));
+      for(const row of [...(active.data||[]),...(current.data||[])]){if(pending.has(row.id))continue;const local=await db.accounting_time.get(row.id);if(!local||Date.parse(row.updated_at)>=Date.parse(local.updated_at)||(!local.ended_at&&row.ended_at))await db.accounting_time.put(row as AccountingTime);}
+    });
+  })().finally(()=>{timerPull=null;});
+  return timerPull;
+}
 export function subscribeTimerRealtime(): () => void {
   if (!supabase) return () => {};
-  const channel = supabase
-    .channel('active-timer-sync')
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'accounting_time' },
-      async (payload) => {
-        if (payload.new && typeof payload.new === 'object' && 'id' in payload.new) {
-          await db.accounting_time.put(payload.new as never);
-        }
-      }
-    )
-    .subscribe();
-
-  return () => {
-    supabase?.removeChannel(channel);
-  };
+  const client=supabase;let disposed=false;let channel:ReturnType<typeof client.channel>|undefined;
+  void client.auth.getSession().then(({data})=>{
+    const uid=data.session?.user.id;if(!uid||disposed)return;
+    channel=client.channel('active-timer-sync:'+uid).on('postgres_changes',{event:'*',schema:'public',table:'accounting_time',filter:'user_id=eq.'+uid},()=>{void refreshTimerState().catch(console.warn);}).subscribe(status=>{if(status==='SUBSCRIBED')void refreshTimerState().catch(console.warn);});
+  });
+  return ()=>{disposed=true;if(channel)void client.removeChannel(channel);};
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Play, Square, RotateCcw, Plus, Edit2 } from 'lucide-react';
 import { SearchSelect } from '../components/SearchSelect';
@@ -30,6 +30,12 @@ function ClockRange({start,end,onChange}:{start:string;end:string;onChange:(whic
 }
 export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const [mode, setMode] = useState<'timer' | 'analytics' | 'week' | 'table'>('week');
+  const [zoom,setZoom]=useState(60);
+  const gridHeight=1440/zoom*64;
+  const snap=Math.min(zoom,15);
+  const dragRef=useRef<{id:string;kind:'move'|'start'|'end';x:number;y:number;dayWidth:number;start:number;end:number;nextStart:number;nextEnd:number;day:string;dx:number;dy:number;moved:boolean}|null>(null);
+  const [drag,setDrag]=useState<typeof dragRef.current>(null);
+  const suppressClick=useRef(0);
   const [week,setWeek]=useState(()=>monday(new Date()));
   const [draft,setDraft]=useState<{original:AccountingTime|null;description:string;sphere:string;project:string;start:string;end:string}|null>(null);
   const [error,setError]=useState('');
@@ -65,19 +71,13 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
   }, [description, logs]);
 
   async function startTimer(override?: { description: string; sphere_id: string; project_id?: string | null; task_id?: string|null; tags?:string[] }) {
-    if (activeTimer) {
-      const endedAt = new Date().toISOString();
-      await upsertLocal('accounting_time', {
-        ...activeTimer,
-        ended_at: endedAt,
-        duration_sec: Math.max(1, Math.floor((Date.parse(endedAt) - Date.parse(activeTimer.started_at)) / 1000)),
-      });
-    }
     const desc = (override?.description ?? description).trim() || 'Без названия';
-    const proj = projects.find((p) => p.id === (override?.project_id ?? projectId));
+    const proj = projects.find((p) => p.id === (override?override.project_id:projectId));
     const spId = override?.sphere_id || proj?.sphere_id || sphereId || spheres[0]?.id;
     if (!spId) return;
-
+    await db.transaction('rw',db.accounting_time,db.task,db.sync_queue,async()=>{
+    const startedAt=new Date().toISOString();
+    for(const timer of await db.accounting_time.filter(t=>!t.is_deleted&&!t.ended_at).toArray())await upsertLocal('accounting_time',{...timer,ended_at:startedAt,duration_sec:Math.max(0,Math.floor((Date.parse(startedAt)-Date.parse(timer.started_at))/1000))});
     let linkedTaskId: string | null = override?.task_id || null;
     if (isTask && !override) {
       const existing = await db.task.filter((t) => !t.is_deleted && t.title.toLowerCase() === desc.toLowerCase()).first();
@@ -99,24 +99,57 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
     await upsertLocal<AccountingTime>('accounting_time', {
       description: desc,
       sphere_id: spId,
-      project_id: override?.project_id ?? proj?.id ?? null,
+      project_id: override?override.project_id||null:proj?.id||null,
       task_id: linkedTaskId,
-      started_at: new Date().toISOString(),
+      started_at: startedAt,
       ended_at: null,
       duration_sec: null,
       tags: override?.tags || [],
+    });
     });
     setDescription('');
   }
 
   async function stopTimer() {
     if (!activeTimer) return;
-    const endedAt = new Date().toISOString();
-    await upsertLocal('accounting_time', {
-      ...activeTimer,
-      ended_at: endedAt,
-      duration_sec: Math.max(1, Math.floor((Date.parse(endedAt) - Date.parse(activeTimer.started_at)) / 1000)),
+    await db.transaction('rw',db.accounting_time,db.sync_queue,async()=>{
+      const current=await db.accounting_time.get(activeTimer.id);
+      if(!current||current.is_deleted||current.ended_at)return;
+      const endedAt=new Date().toISOString();
+      await upsertLocal('accounting_time',{...current,ended_at:endedAt,duration_sec:Math.max(0,Math.floor((Date.parse(endedAt)-Date.parse(current.started_at))/1000))});
     });
+  }
+
+  function beginDrag(e:React.PointerEvent<HTMLButtonElement>,l:AccountingTime,day:string){
+    if(!l.ended_at||e.button!==0)return;
+    const rect=e.currentTarget.getBoundingClientRect(),pos=e.clientY-rect.top;
+    const start=Date.parse(l.started_at),end=Date.parse(l.ended_at);
+    const kind=rect.height>26&&pos<=8&&localDate(new Date(start))===day?'start':rect.height>26&&rect.height-pos<=8&&localDate(new Date(end-1))===day?'end':'move';
+    dragRef.current={id:l.id,kind,x:e.clientX,y:e.clientY,dayWidth:e.currentTarget.parentElement!.getBoundingClientRect().width,start,end,nextStart:start,nextEnd:end,day,dx:0,dy:0,moved:false};
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function moveDrag(e:React.PointerEvent<HTMLButtonElement>){
+    const d=dragRef.current;if(!d)return;
+    const dx=e.clientX-d.x,dy=e.clientY-d.y;
+    if(!d.moved&&Math.abs(dx)+Math.abs(dy)<5)return;
+    const delta=Math.round(dy/gridHeight*1440/snap)*snap*60000;
+    const dayDelta=d.kind==='move'?Math.round(dx/d.dayWidth):0;
+    const shift=(t:number)=>{const at=new Date(t);at.setDate(at.getDate()+dayDelta);return at.getTime()+delta;};
+    const nextStart=d.kind==='end'?d.start:d.kind==='start'?Math.min(d.end-60000,d.start+delta):shift(d.start);
+    const nextEnd=d.kind==='start'?d.end:d.kind==='end'?Math.max(d.start+60000,d.end+delta):nextStart+(d.end-d.start);
+    const next={...d,moved:true,nextStart,nextEnd,dx:dayDelta*d.dayWidth,dy:(d.kind==='end'?nextEnd-d.end:nextStart-shift(d.start)+delta)/60000/1440*gridHeight};
+    dragRef.current=next;setDrag(next);
+  }
+  async function finishDrag(e:React.PointerEvent<HTMLButtonElement>,cancel=false){
+    const d=dragRef.current;dragRef.current=null;setDrag(null);
+    if(!d?.moved)return;
+    suppressClick.current=Date.now()+350;
+    if(cancel)return;
+    try{await db.transaction('rw',db.accounting_time,db.sync_queue,async()=>{
+      const current=await db.accounting_time.get(d.id);
+      if(!current||current.is_deleted||!current.ended_at||Date.parse(current.started_at)!==d.start||Date.parse(current.ended_at)!==d.end)throw Error('Запись уже изменилась. Повторите действие.');
+      await upsertLocal('accounting_time',{...current,started_at:new Date(d.nextStart).toISOString(),ended_at:new Date(d.nextEnd).toISOString(),duration_sec:Math.round((d.nextEnd-d.nextStart)/1000)});
+    });}catch(error){alert(error instanceof Error?error.message:String(error));}
   }
 
   const now=new Date(tick);
@@ -286,10 +319,10 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
         <div className="card overflow-x-auto"><div className="flex justify-between items-center mb-2 text-xs"><span>Записей: {rows.length} из {logs.length}</span><button className="btn-secondary" onClick={()=>setFilters({})}>Сбросить фильтры</button></div><table className="w-full text-xs"><thead><tr>{columns.map(c=><th key={c.key} className="p-2 text-left"><button onClick={()=>setSort({key:c.key,desc:sort.key===c.key?!sort.desc:false})}>{c.label} {sort.key===c.key?(sort.desc?'↓':'↑'):'↕'}</button><input className="input min-w-[100px]" aria-label={'Фильтр '+c.label} placeholder="Фильтр" value={filters[c.key]||''} onChange={e=>setFilters({...filters,[c.key]:e.target.value})}/></th>)}<th>Правка</th></tr></thead><tbody>{rows.map(l=><tr key={l.id} className="border-t border-border">{columns.map(c=><td key={c.key} className="p-2">{c.display?c.display(l):c.value(l)}</td>)}<td><button className="btn-ghost" onClick={()=>openEntry(l)} title="Редактировать"><Edit2 size={14}/></button></td></tr>)}</tbody></table></div>
       ) : mode==='week' ? (
         <div className="card space-y-2 overflow-x-auto">
-          <div className="flex flex-wrap gap-2 items-center"><button className="btn-secondary" onClick={()=>setWeek(w=>addDays(w,-7))}>←</button><b>{localDate(week)} — {localDate(days[6])}</b><button className="btn-secondary" onClick={()=>setWeek(w=>addDays(w,7))}>→</button><button className="btn-secondary" onClick={()=>setWeek(monday(new Date()))}>Сегодня</button><input aria-label="Выбрать неделю" type="date" className="input max-w-[170px]" value={localDate(week)} onChange={e=>{if(e.target.value)setWeek(monday(new Date(e.target.value+'T00:00:00')));}}/></div>
+          <div className="flex flex-wrap gap-2 items-center"><button className="btn-secondary" onClick={()=>setWeek(w=>addDays(w,-7))}>←</button><b>{localDate(week)} — {localDate(days[6])}</b><button className="btn-secondary" onClick={()=>setWeek(w=>addDays(w,7))}>→</button><button className="btn-secondary" onClick={()=>setWeek(monday(new Date()))}>Сегодня</button><input aria-label="Выбрать неделю" type="date" className="input max-w-[170px]" value={localDate(week)} onChange={e=>{if(e.target.value)setWeek(monday(new Date(e.target.value+'T00:00:00')));}}/><label className="flex items-center gap-2 text-xs">Масштаб<select className="input w-auto" value={zoom} onChange={e=>setZoom(Number(e.target.value))}>{[120,60,30,10,5].map(m=><option key={m} value={m}>{m===120?'2 часа':m===60?'1 час':m+' мин'}</option>)}</select></label></div><p className="text-xs text-ink-muted">Перетаскивайте завершённые блоки; потяните за верхний или нижний край для изменения длительности.</p>
           <div className="min-w-[760px] grid text-xs" style={{gridTemplateColumns:'48px repeat(7,minmax(0,1fr))'}}><div/>{days.map(d=><div key={localDate(d)} className="text-center font-semibold border-b border-border p-2">{d.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'numeric'})}</div>)}
-          <div className="relative" style={{height:1536}}>{Array.from({length:24},(_,h)=><span key={h} className="absolute text-ink-muted" style={{top:h*64}}>{String(h).padStart(2,'0')}:00</span>)}</div>
-          {days.map(d=>{const next=addDays(d,1),a=d.getTime(),b=next.getTime();const entries=logs.filter(l=>Date.parse(l.started_at)<b&&Date.parse(l.ended_at||now.toISOString())>a).sort((x,y)=>Date.parse(x.started_at)-Date.parse(y.started_at));const lanes:number[]=[];const blocks=entries.map(l=>{const start=Math.max(a,Date.parse(l.started_at)),end=Math.min(b,Date.parse(l.ended_at||now.toISOString()));let lane=lanes.findIndex(x=>x<=start);if(lane<0)lane=lanes.length;lanes[lane]=end;return {l,start,end,lane};});return <div key={localDate(d)} className="relative border-l border-border cursor-pointer" style={{height:1536}} onClick={e=>{if((e.target as HTMLElement).closest('button'))return;const rect=e.currentTarget.getBoundingClientRect();const minute=Math.max(0,Math.min(1380,Math.floor((e.clientY-rect.top)/rect.height*1440/15)*15));const start=new Date(d);start.setHours(0,minute,0,0);openEntry(undefined,start);}}>{Array.from({length:24},(_,h)=><div key={h} className="absolute w-full border-t border-border" style={{top:h*64}}/>)}{localDate(d)===today&&<div aria-hidden="true" className="absolute z-10 pointer-events-none w-full border-t-2 border-[#4a9ee8]" style={{top:(now.getTime()-a)/(b-a)*1536}}/>}{blocks.map(({l,start,end,lane})=>{const color=projects.find(p=>p.id===l.project_id)?.color_hex||spheres.find(s=>s.id===l.sphere_id)?.color_hex||'#555555';const width=100/Math.max(1,lanes.length);return <button key={l.id} title={l.description+' '+new Date(start).toLocaleTimeString('ru-RU')+' — '+new Date(end).toLocaleTimeString('ru-RU')} onClick={e=>{e.stopPropagation();openEntry(l);}} className="lm-time-block absolute overflow-hidden text-left" style={{top:(start-a)/(b-a)*1536,height:Math.max(4,(end-start)/(b-a)*1536),left:lane*width+'%',width:width+'%',backgroundColor:'color-mix(in srgb, '+color+' 24%, white)',borderLeft:'3px solid '+color}}><span className="font-semibold block">{l.description}{projects.find(p=>p.id===l.project_id)?.name?', '+projects.find(p=>p.id===l.project_id)?.name:''}</span><span className="block font-mono text-ink-muted">{hms((Date.parse(l.ended_at||now.toISOString())-Date.parse(l.started_at))/1000)}</span></button>;})}</div>;})}</div>
+          <div className="relative" style={{height:gridHeight}}>{Array.from({length:1440/zoom},(_,h)=><span key={h} className="absolute text-ink-muted" style={{top:h*64}}>{String(Math.floor(h*zoom/60)).padStart(2,'0')}:{String(h*zoom%60).padStart(2,'0')}</span>)}</div>
+          {days.map(d=>{const next=addDays(d,1),a=d.getTime(),b=next.getTime();const entries=logs.filter(l=>Date.parse(l.started_at)<b&&Date.parse(l.ended_at||now.toISOString())>a).sort((x,y)=>Date.parse(x.started_at)-Date.parse(y.started_at));const lanes:number[]=[];const blocks=entries.map(l=>{const start=Math.max(a,Date.parse(l.started_at)),end=Math.min(b,Date.parse(l.ended_at||now.toISOString()));let lane=lanes.findIndex(x=>x<=start);if(lane<0)lane=lanes.length;lanes[lane]=end;return {l,start,end,lane};});return <div key={localDate(d)} className="relative border-l border-border cursor-pointer" style={{height:gridHeight}} onClick={e=>{if((e.target as HTMLElement).closest('button'))return;const rect=e.currentTarget.getBoundingClientRect();const minute=Math.max(0,Math.min(1380,Math.floor((e.clientY-rect.top)/rect.height*1440/snap)*snap));const start=new Date(d);start.setHours(0,minute,0,0);openEntry(undefined,start);}}>{Array.from({length:1440/zoom},(_,h)=><div key={h} className="absolute w-full border-t border-border" style={{top:h*64}}/>)}{localDate(d)===today&&<div aria-hidden="true" className="absolute z-10 pointer-events-none w-full border-t-2 border-[#4a9ee8]" style={{top:(now.getTime()-a)/(b-a)*gridHeight}}/>}{blocks.map(({l,start,end,lane})=>{const color=projects.find(p=>p.id===l.project_id)?.color_hex||spheres.find(s=>s.id===l.sphere_id)?.color_hex||'#555555';const width=100/Math.max(1,lanes.length);return <button key={l.id} title={l.description+' '+new Date(start).toLocaleTimeString('ru-RU')+' — '+new Date(end).toLocaleTimeString('ru-RU')} onPointerDown={e=>beginDrag(e,l,localDate(d))} onPointerMove={moveDrag} onPointerUp={e=>void finishDrag(e)} onPointerCancel={e=>void finishDrag(e,true)} onClick={e=>{e.stopPropagation();if(Date.now()>suppressClick.current)openEntry(l);}} className="lm-time-block absolute overflow-hidden text-left" style={{top:(start-a)/(b-a)*gridHeight,height:Math.max(4,(end-start)/(b-a)*gridHeight),left:lane*width+'%',width:width+'%',backgroundColor:'color-mix(in srgb, '+color+' 24%, white)',borderLeft:'3px solid '+color,touchAction:l.ended_at?'none':'auto',cursor:l.ended_at?'grab':'pointer',...(drag?.id===l.id&&drag.day===localDate(d)?{zIndex:25,opacity:.85,transform:'translate('+drag.dx+'px,'+(drag.kind==='end'?0:(drag.nextStart-drag.start-(drag.kind==='move'?Math.round(drag.dx/drag.dayWidth)*86400000:0))/60000/1440*gridHeight)+'px)',height:Math.max(4,(end-start+(drag.kind==='move'?0:(drag.nextEnd-drag.nextStart)-(drag.end-drag.start)))/(b-a)*gridHeight)}:{})}}><span className="font-semibold block">{l.description}{projects.find(p=>p.id===l.project_id)?.name?', '+projects.find(p=>p.id===l.project_id)?.name:''}</span><span className="block font-mono text-ink-muted">{hms((Date.parse(l.ended_at||now.toISOString())-Date.parse(l.started_at))/1000)}</span></button>;})}</div>;})}</div>
         </div>
       ) : (
         <div className="space-y-3">
