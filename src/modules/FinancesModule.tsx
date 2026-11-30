@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Receipt as ReceiptIcon, Edit2, Trash2 } from 'lucide-react';
+import { FinanceAnalytics } from './FinanceAnalytics';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal, softDeleteLocal } from '../lib/db';
 import { Receipt, ReceiptItem, Transaction } from '../types/models';
@@ -247,7 +248,8 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
         </div>
       )}
 
-      {(view==="analytics"||view==="salary")&&<div className="card text-sm text-ink-muted">{view==="analytics"?"Аналитика":"Расчётные листки"} — раздел пока пуст.</div>}
+      {view==="analytics"&&<FinanceAnalytics transactions={transactions} accounts={journalAccounts.filter(a=>!a.is_deleted)}/>}
+      {view==="salary"&&<div className="card text-sm text-ink-muted">Расчётные листки — раздел пока пуст.</div>}
       {txOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form onSubmit={saveSingleTx} className="card w-full max-w-md space-y-3 text-xs">
