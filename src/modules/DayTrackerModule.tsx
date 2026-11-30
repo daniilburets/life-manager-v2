@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus } from 'lucide-react';
 import { SearchSelect } from '../components/SearchSelect';
 import { DailyHabit, AbstinenceStreak } from '../types/models';
+import { IntakeTracker } from './IntakeTracker';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal, softDeleteLocal } from '../lib/db';
 import { classifySleep, todayISO } from '../types/models';
@@ -35,6 +36,7 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
   const daysInMonth = new Date(y, m, 0).getDate();
   const dayList = Array.from({ length: daysInMonth }, (_, i) => `${monthCursor}-${String(i + 1).padStart(2, '0')}`);
 
+  function shiftDay(delta:number){const d=new Date(selectedDate+'T12:00:00');d.setDate(d.getDate()+delta);setSelectedDate(localDate(d));}
   function shiftMonth(delta: number) {
     const d = new Date(y, m - 1 + delta, 1);
     setMonthCursor(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
@@ -147,16 +149,16 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
       )}
 
       {tab === 'card' && (
-        <form onSubmit={saveBiometrics} className="card max-w-lg space-y-3 text-xs">
+        <div className="space-y-3"><form onSubmit={saveBiometrics} className="card max-w-lg space-y-3 text-xs">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">Карточка дня</h2>
-            <input type="date" className="input w-40" value={selectedDate} onChange={(e) => setSelectedDate(e.target.value)} />
+            <div className="flex items-center gap-1"><button type="button" className="btn-secondary" aria-label="Предыдущий день" onClick={()=>shiftDay(-1)}>←</button><input type="date" className="input w-40" value={selectedDate} onChange={(e) => e.target.value&&setSelectedDate(e.target.value)} /><button type="button" className="btn-secondary" aria-label="Следующий день" onClick={()=>shiftDay(1)}>→</button></div>
           </div>
           <div className="grid grid-cols-2 gap-3">{(['start','end'] as const).map(k=><label key={k}>{k==='start'?'Уснул':'Проснулся'}<input type="time" className="input" value={bioForm[k]} onChange={e=>setBioForm({...bioForm,[k]:e.target.value})}/></label>)}</div>
           <label className="block">Оценка кошмаров: {bioForm.nightmares||'не указана'}<div className="flex gap-2 items-center"><input type="range" min="1" max="10" value={bioForm.nightmares||1} className="w-40" onChange={e=>setBioForm({...bioForm,nightmares:e.target.value})}/><button type="button" className="btn-ghost" onClick={()=>setBioForm({...bioForm,nightmares:''})}>Сбросить</button></div></label>
           <div className="grid grid-cols-2 gap-3">{([['steps','Количество шагов'],['min','Пульс минимальный'],['max','Пульс максимальный'],['avg','Пульс средний'],['weight','Мой вес (кг)']] as const).map(([k,label])=><label key={k}>{label}<input type="number" min="0" step={k==='weight'?'0.01':'1'} className="input" value={bioForm[k]} onChange={e=>setBioForm({...bioForm,[k]:e.target.value})}/></label>)}</div>
           <button type="submit" className="btn-primary">Сохранить биометрию</button>
-        </form>
+        </form><IntakeTracker key={selectedDate} date={selectedDate}/></div>
       )}
 
       {tab==='streaks'&&<div className="grid grid-cols-1 md:grid-cols-2 gap-3">{streaks.map(s=>{const start=Date.parse(s.last_relapse_at||s.started_at),days=Math.max(0,Math.floor((Date.now()-start)/86400000));const target=s.target_date?Date.parse(s.target_date+'T23:59:59'):NaN;const pct=Number.isFinite(target)?Math.max(0,Math.min(100,(Date.now()-start)/Math.max(1,target-start)*100)):0;return <div key={s.id} className="card space-y-3"><div className="flex justify-between"><div><p className="text-xs text-ink-muted">{s.streak_type==='abstinence'?'Аскеза':'Счётчик'}</p><h2 className="font-semibold">{s.title}</h2></div><button className="btn-secondary" onClick={()=>addStreak(s)}>Редактировать</button></div><p className="text-2xl font-semibold">{days} дн.</p>{s.streak_type==='abstinence'&&<><div className="h-3 rounded-full bg-surface-muted"><div className="h-full rounded-full bg-accent" style={{width:pct+'%'}}/></div><p className="text-xs">{Math.round(pct)}% · {s.target_date||'Без даты окончания'}</p></>}<p className="text-xs">Награда: {s.reward_xp??0} XP · {s.reward_sapphires??0} сапфиров</p><button className="btn-secondary" onClick={()=>{if(confirm('Сбросить отсчёт?'))void upsertLocal('abstinence_streaks',{...s,last_relapse_at:new Date().toISOString(),relapse_history:[...(s.relapse_history||[]),new Date().toISOString()]});}}>Срыв / Сброс</button></div>})}</div>}
