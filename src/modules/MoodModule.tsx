@@ -6,10 +6,12 @@ import { db, upsertLocal } from '../lib/db';
 import { MOOD_LEVELS } from '../types/models';
 import type { ShellProps } from '../types/shell';
 
+function localDay(value:string){const d=new Date(value);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');}
+
 export const MoodModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const [scale,setScale]=useState(30);
   const [open, setOpen] = useState(false);
-  const [dateStr, setDateStr] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateStr, setDateStr] = useState(() => localDay(new Date().toISOString()));
   const [timeStr, setTimeStr] = useState(() => new Date().toTimeString().slice(0, 5));
   const [mood, setMood] = useState(4);
   const [stress, setStress] = useState(3);
@@ -29,7 +31,7 @@ export const MoodModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
 
   function setNow() {
     const d = new Date();
-    setDateStr(d.toISOString().slice(0, 10));
+    setDateStr(localDay(d.toISOString()));
     setTimeStr(d.toTimeString().slice(0, 5));
   }
 
@@ -38,7 +40,7 @@ export const MoodModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
     const hour = Number(timeStr.slice(0, 2));
     const slot = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening';
     await upsertLocal('mood_logs', {
-      logged_at: `${dateStr}T${timeStr}:00`,
+      logged_at: new Date(`${dateStr}T${timeStr}:00`).toISOString(),
       day_slot: slot,
       mood_score: mood,
       stress_score: stress,
@@ -72,24 +74,8 @@ export const MoodModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
     <Layout {...shell} sidebarContent={sidebar}>
       <h1 className="text-lg font-semibold mb-3">Трекер настроения</h1>
       <section className="card space-y-3 mb-5"><div className="flex flex-wrap items-center justify-between gap-2"><h2>Динамика состояния</h2><div className="flex flex-wrap gap-1">{[[7,'Неделя'],[30,'Месяц'],[183,'Полгода'],[365,'Год']].map(([n,label])=><button key={n} className={scale===n?'btn-primary':'btn-secondary'} onClick={()=>setScale(Number(n))}>{label}</button>)}</div></div><div className="flex flex-wrap gap-4 text-xs">{metrics.map(m=><span key={m.key} style={{color:m.color}}>● {m.name}</span>)}</div>{!points.length?<p className="text-ink-muted">Нет записей за выбранный период.</p>:<svg viewBox="0 0 770 255" className="w-full" role="img" aria-label="Средние ежедневные оценки состояния">{Array.from({length:7},(_,i)=><g key={i}><line x1="42" x2="742" y1={y(i+1)} y2={y(i+1)} stroke="#d9dde3"/><text x="25" y={y(i+1)+4} textAnchor="middle" fontSize="11">{i+1}</text></g>)}{metrics.map(m=><g key={m.key}><polyline fill="none" stroke={m.color} strokeWidth="2.5" points={points.map(([d,ls])=>x(d)+','+y(ls.reduce((a,l)=>a+Number(l[m.key]),0)/ls.length)).join(' ')}/>{points.map(([d,ls])=>{const value=ls.reduce((a,l)=>a+Number(l[m.key]),0)/ls.length;return <circle key={d} cx={x(d)} cy={y(value)} r="3" fill={m.color}><title>{d}: {m.name} {value.toFixed(2)}</title></circle>})}</g>)}<text x="42" y="245" fontSize="10">{start.toLocaleDateString('ru-RU')}</text><text x="742" y="245" textAnchor="end" fontSize="10">{end.toLocaleDateString('ru-RU')}</text></svg>}<p className="text-xs text-ink-muted">Средние оценки по дням; дни без записей не заменяются нулями.</p></section>
-      <div className="space-y-2">
-        {logs.map((m) => {
-          const meta = MOOD_LEVELS.find((l) => l.score === m.mood_score);
-          return (
-            <div key={m.id} className="card flex items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-3">
-                <span className="w-8 h-8 rounded-full border border-ink shrink-0" style={{ backgroundColor: meta?.hex || '#ccc' }} />
-                <div>
-                  <p className="font-semibold">{m.mood_score}/7 — {meta?.label}</p>
-                  <p className="text-ink-muted font-mono">
-                    {m.logged_at.slice(0, 16).replace('T', ' ')} · Энергия: {m.energy_score} · Стресс: {m.stress_score} · Тревога: {m.anxiety_score}
-                  </p>
-                  {m.note && <p className="mt-0.5">{m.note}</p>}
-                </div>
-              </div>
-            </div>
-          );
-        })}
+      <div className="space-y-5">
+        {[...new Set(logs.map(m=>localDay(m.logged_at)))].sort((a,b)=>b.localeCompare(a)).map(date=><section key={date}><h2 className="mb-2">{new Date(date+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'})}</h2><div className="grid grid-cols-3 gap-2">{([['morning','Утро'],['afternoon','День'],['evening','Вечер']] as const).map(([slot,label])=>{const entries=logs.filter(m=>localDay(m.logged_at)===date&&m.day_slot===slot);return <div key={slot} className="card !p-2 min-w-0 aspect-square overflow-auto text-xs"><p className="font-semibold mb-2">{label}</p>{entries.length?entries.map(m=>{const meta=MOOD_LEVELS.find(l=>l.score===m.mood_score);return <div key={m.id} className="space-y-1 mb-2"><div className="flex items-center gap-1"><span className="w-5 h-5 shrink-0 rounded-full border" style={{backgroundColor:meta?.hex||'#ccc'}}/><strong>{m.mood_score}/7</strong></div><p>{meta?.label}</p><p className="text-ink-muted">Э: {m.energy_score} · С: {m.stress_score} · Т: {m.anxiety_score}</p><p>{new Date(m.logged_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})}</p>{m.note&&<p className="break-words">{m.note}</p>}</div>}):<p className="text-ink-muted">Нет записи</p>}</div>})}</div></section>)}
       </div>
 
       {open && (

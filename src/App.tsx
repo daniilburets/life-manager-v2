@@ -12,6 +12,7 @@ import { DayTrackerModule } from './modules/DayTrackerModule';
 import { FinancesModule } from './modules/FinancesModule';
 import { MoodModule } from './modules/MoodModule';
 import { WishlistModule } from './modules/WishlistModule';
+import { StorageModule } from './modules/StorageModule';
 import { InventoryModule, NutritionModule, ReadingModule, CorrelationsModule } from './modules/OtherModules';
 import type { TabKey } from './types/models';
 import type { ShellProps } from './types/shell';
@@ -83,6 +84,7 @@ export const App: React.FC = () => {
 
   const shell: ShellProps = {
     activeTab,
+    localOnly,
     onSelectTab: setActiveTab,
     syncing,
     onManualSync: ()=>void runSync(true),
@@ -107,6 +109,8 @@ export const App: React.FC = () => {
       return <MoodModule shell={shell} />;
     case 'wishlist':
       return <WishlistModule shell={shell} />;
+    case 'storage':
+      return <StorageModule shell={shell} />;
     case 'inventory':
       return <InventoryModule shell={shell} />;
     case 'consumables':

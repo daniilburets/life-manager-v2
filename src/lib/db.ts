@@ -18,6 +18,9 @@ import type {
   FoodDiary,
   FoodStock,
   StorageLocation,
+  InventoryCategory,
+  IntakeDirectory,
+  DailyIntakeLog,
   InventoryItem,
   Book,
   ReadingSession,
@@ -45,6 +48,9 @@ export class LifeManagerDB extends Dexie {
   product_directory!: Table<ProductDirectory, string>;
   food_diary!: Table<FoodDiary, string>;
   food_stock!: Table<FoodStock, string>;
+  inventory_categories!: Table<InventoryCategory,string>;
+  intake_directory!: Table<IntakeDirectory,string>;
+  daily_intake_logs!: Table<DailyIntakeLog,string>;
   storage_locations!: Table<StorageLocation, string>;
   inventory_items!: Table<InventoryItem, string>;
   books!: Table<Book, string>;
@@ -83,6 +89,7 @@ export class LifeManagerDB extends Dexie {
       game_metrics: 'id, code, is_active_mvp, updated_at, is_deleted',
       sync_queue: '++id, table_name, record_id, created_at',
     });
+    this.version(2).stores({inventory_categories:'id, name, updated_at, is_deleted',intake_directory:'id, category, updated_at, is_deleted',daily_intake_logs:'id, intake_id, logged_at, updated_at, is_deleted'});
   }
 }
 
@@ -107,6 +114,9 @@ export const SYNCABLE_TABLES = [
   'food_diary',
   'food_stock',
   'storage_locations',
+  'inventory_categories',
+  'intake_directory',
+  'daily_intake_logs',
   'inventory_items',
   'books',
   'reading_sessions',
