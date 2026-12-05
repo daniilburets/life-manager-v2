@@ -28,6 +28,7 @@ export const DashboardModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const timeLogs = useLiveQuery(() => db.accounting_time.filter(t=>!t.is_deleted).toArray(), [], []);
   const moods = useLiveQuery(() => db.mood_logs.filter((m) => !m.is_deleted && m.logged_at.startsWith(today)).toArray(), [today], []);
   const food = useLiveQuery(() => db.food_diary.filter((f) => !f.is_deleted && f.eaten_at.startsWith(today)).toArray(), [today], []);
+  const productDirectory = useLiveQuery(()=>db.product_directory.filter(p=>!p.is_deleted).toArray(),[],[]);
   const foodStock = useLiveQuery(() => db.food_stock.filter((f) => !f.is_deleted && f.status !== 'finished' && f.status !== 'discarded').toArray(), [], []);
   const consumables = useLiveQuery(() => db.inventory_items.filter((i) => !i.is_deleted && i.is_consumable).toArray(), [], []);
   const projects = useLiveQuery(() => db.projects.filter((p) => !p.is_deleted && p.entity_kind === 'project' && p.status === 'active').toArray(), [], []);
@@ -208,11 +209,9 @@ export const DashboardModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
               <AlertTriangle className="w-4 h-4" />
               <h2 className="text-sm font-semibold">Сигналы системы</h2>
             </div>
-            <ul className="text-xs space-y-1">
-              <li>Просроченные задачи: <b className={overdueTasks.length ? 'text-red-700' : ''}>{overdueTasks.length}</b></li>
-              <li>Дефицит расходников: <b className={lowConsumables.length ? 'text-amber-700' : ''}>{lowConsumables.length}</b></li>
-              <li>Продукты ≤ 3 дня годности: <b className={expiringFood.length ? 'text-red-700' : ''}>{expiringFood.length}</b></li>
-            </ul>
+            <div className="grid gap-2">
+              {[{label:'Просроченные задачи',items:overdueTasks.map(t=>({id:t.id,label:t.title+' · '+t.planned_date}))},{label:'Дефицит расходников',items:lowConsumables.map(c=>({id:c.id,label:c.name+' · '+c.quantity+' '+c.unit+' / минимум '+c.min_stock_threshold}))},{label:'Продукты ≤ 3 дня годности',items:expiringFood.map(f=>({id:f.id,label:(productDirectory.find(p=>p.id===f.product_id)?.name||'Продукт')+' · '+f.expiration_date}))}].map(signal=><details key={signal.label} className="lm-mini-panel"><summary className="cursor-pointer flex items-center justify-between gap-2"><span className="text-xs">{signal.label}</span><strong className={`text-3xl tabular-nums ${signal.items.length?'text-red-700':'text-ink-muted'}`}>{signal.items.length}</strong></summary><div className="text-xs space-y-1 mt-2">{signal.items.length?signal.items.map(item=><p key={item.id} className="border-t border-border pt-1">{item.label}</p>):<p className="text-ink-muted">Нет сигналов</p>}</div></details>)}
+            </div>
           </section>
         )}
 
