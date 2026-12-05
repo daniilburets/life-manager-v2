@@ -4,7 +4,7 @@ import { Plus, Award, Flame, Edit2, Gift, Trash2 } from 'lucide-react';
 import { SearchSelect } from '../components/SearchSelect';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal, adjustGameMetric, softDeleteLocal } from '../lib/db';
-import { Project, ProjectEntityKind, ProjectStatus, Task, TaskPriority, TaskStatus, PRIORITIES, TASK_STATUSES, todayISO } from '../types/models';
+import { Project, ProjectMilestone, ProjectEntityKind, ProjectStatus, Task, TaskPriority, TaskStatus, PRIORITIES, TASK_STATUSES, todayISO } from '../types/models';
 import type { ShellProps } from '../types/shell';
 
 export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKind }> = ({ shell, kind }) => {
@@ -19,11 +19,12 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
   const [ganttDate, setGanttDate] = useState(() => new Date());
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Project | null>(null);
-  const [taskDraft, setTaskDraft] = useState<{ original: Task | null; title: string; priority: TaskPriority; status: TaskStatus; planned_date: string; deadline_date: string; start_time: string; end_time: string } | null>(null);
+  const [taskDraft, setTaskDraft] = useState<{ original: Task | null; milestone_id: string; title: string; priority: TaskPriority; status: TaskStatus; planned_date: string; deadline_date: string; start_time: string; end_time: string } | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [congrats, setCongrats] = useState<Project | null>(null);
   const [form, setForm] = useState({
+    ideal_result: '', smart_description: '', project_comments: '',
     name: '',
     sphere_id: '',
     status: 'active' as ProjectStatus,
@@ -43,6 +44,10 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
   );
   const spheres = useLiveQuery(() => db.sphere_of_life.filter((s) => !s.is_deleted && (kind==='microsphere'||!s.is_system)).sortBy('sort_order'), [kind], []);
   const tasks = useLiveQuery(() => db.task.filter((t) => !t.is_deleted).toArray(), [], []);
+  const milestones = useLiveQuery(()=>db.project_milestones.filter(m=>!m.is_deleted).toArray(),[],[]);
+  const [milestoneDraft,setMilestoneDraft]=useState<{original:ProjectMilestone|null;title:string;deadline:string}|null>(null);
+  async function saveMilestone(){if(!editing||!milestoneDraft?.title.trim()||saving)return;setSaving(true);try{await upsertLocal("project_milestones",{is_completed:false,reward_xp:0,reward_sapphires:0,...milestoneDraft.original,project_id:editing.id,title:milestoneDraft.title.trim(),deadline_date:milestoneDraft.deadline||null});setMilestoneDraft(null);}catch(e){setError(String(e));}finally{setSaving(false);}}
+  async function removeMilestone(m:ProjectMilestone){if(!confirm("Удалить веху? Задачи останутся в проекте."))return;try{await db.transaction("rw",db.task,db.project_milestones,db.sync_queue,async()=>{for(const t of await db.task.filter(t=>!t.is_deleted&&t.milestone_id===m.id).toArray())await upsertLocal("task",{...t,milestone_id:null});await softDeleteLocal("project_milestones",m.id);});}catch(e){setError(String(e));}}
   const timeLogs = useLiveQuery(() => db.accounting_time.filter((t) => !t.is_deleted).toArray(), [], []);
 
   const expenses=useLiveQuery(()=>db.transactions.filter(t=>!t.is_deleted&&t.tx_type==='expense').toArray(),[],[]);
@@ -95,22 +100,24 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
   function openNew() {
     setEditing(null);
     setTaskDraft(null);
+    setMilestoneDraft(null);
     setError('');
-    setForm({ name: '', sphere_id: spheres[0]?.id || '', status: 'active', start_date: todayISO(), deadline_date: '', planned_budget_hours: '', planned_budget_money: '', reward_xp: '100', reward_sapphires: '5', color_hex: '#222222' });
+    setForm({ ideal_result: '', smart_description: '', project_comments: '', name: '', sphere_id: spheres[0]?.id || '', status: 'active', start_date: todayISO(), deadline_date: '', planned_budget_hours: '', planned_budget_money: '', reward_xp: '100', reward_sapphires: '5', color_hex: '#222222' });
     setModalOpen(true);
   }
 
   function openEdit(p: Project) {
     setEditing(p);
     setTaskDraft(null);
+    setMilestoneDraft(null);
     setError('');
     setForm({ name: p.name, sphere_id: p.sphere_id, status: p.status, start_date: p.start_date || '', deadline_date: p.deadline_date || '', planned_budget_hours: String(p.planned_budget_hours ?? ''), planned_budget_money: String(p.planned_budget_money ?? ''), reward_xp: String(p.reward_xp ?? 0), reward_sapphires: String(p.reward_sapphires ?? 0), color_hex: p.color_hex || '#222222' });
     setModalOpen(true);
   }
 
-  function openTask(t?: Task) {
+  function openTask(t?: Task, milestoneId = "") {
     setError('');
-    setTaskDraft({ original: t || null, title: t?.title || '', priority: t?.priority || 'P3', status: t?.status || 'ЗАПЛАНИРОВАННО', planned_date: t ? t.planned_date || '' : todayISO(), deadline_date: t?.deadline_date || '', start_time: t?.start_time || '', end_time: t?.end_time || '' });
+    setTaskDraft({ original: t || null, milestone_id: t?.milestone_id || milestoneId, title: t?.title || '', priority: t?.priority || 'P3', status: t?.status || 'ЗАПЛАНИРОВАННО', planned_date: t ? t.planned_date || '' : todayISO(), deadline_date: t?.deadline_date || '', start_time: t?.start_time || '', end_time: t?.end_time || '' });
   }
 
   async function saveLinkedTask() {
@@ -121,7 +128,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
       const current = taskDraft.original ? await db.task.get(taskDraft.original.id) : null;
       if (taskDraft.original && (!current || current.is_deleted)) throw new Error('Задача больше не существует');
       await upsertLocal<Task>('task', {
-        ...(current || {}), title: taskDraft.title.trim(), project_id: editing.id,
+        ...(current || {}), title: taskDraft.title.trim(), project_id: editing.id, milestone_id: taskDraft.milestone_id || null,
         sphere_id: current?.sphere_id ?? editing.sphere_id, priority: taskDraft.priority, status: taskDraft.status,
         planned_date: taskDraft.planned_date || null, deadline_date: taskDraft.deadline_date || null,
         start_time: taskDraft.start_time || null, end_time: taskDraft.end_time || null,
@@ -145,6 +152,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
     if (editing && (!current || current.is_deleted)) throw new Error('Запись больше не существует');
     await upsertLocal<Project>('projects', {
       ...(current || {}),
+      ...(isProject?{ideal_result:form.ideal_result,smart_description:form.smart_description,project_comments:form.project_comments}:{}),
       name: form.name.trim(),
       entity_kind: kind,
       sphere_id: form.sphere_id,
@@ -309,6 +317,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
                     {([['idea','Идея'],['active','Активный'],['on_hold','На паузе'],['completed','Завершён'],['cancelled','Отменён'],['archived','В архиве']] as const).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </label>
+                {([["ideal_result","ИКР — идеальный конечный результат",4],["smart_description","Описание по SMART",5],["project_comments","Комментарии к проекту",9]] as const).map(([key,label,rows])=><label key={key} className="block">{label}<textarea className="input w-full" rows={rows} value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})}/></label>)}
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="text-ink-muted">Дата старта</label>
@@ -347,9 +356,11 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
               <button type="button" disabled={saving || !!taskDraft} className="btn-secondary" onClick={() => openTask()}><Plus className="w-3.5 h-3.5" /> Новая задача</button>
             </div>
             {renderProgress(editing.id)}
+            {isProject&&<><button type="button" className="btn-secondary" onClick={()=>setMilestoneDraft({original:null,title:"",deadline:""})}>+ Новая веха</button>{milestoneDraft&&<div className="border border-border p-3 space-y-2"><input className="input" placeholder="Название вехи" value={milestoneDraft.title} onChange={e=>setMilestoneDraft({...milestoneDraft,title:e.target.value})}/><label>Срок<input type="date" className="input" value={milestoneDraft.deadline} onChange={e=>setMilestoneDraft({...milestoneDraft,deadline:e.target.value})}/></label><div className="flex gap-2"><button type="button" className="btn-primary" disabled={saving} onClick={saveMilestone}>Сохранить веху</button><button type="button" className="btn-secondary" onClick={()=>setMilestoneDraft(null)}>Отмена</button></div></div>}</> }
             {taskDraft && <div className="border border-border p-3 space-y-2">
               <h4 className="font-semibold">{taskDraft.original ? 'Редактировать задачу' : 'Новая задача'}</h4>
               <input className="input" placeholder="Название задачи" value={taskDraft.title} onChange={e => setTaskDraft({...taskDraft,title:e.target.value})}/>
+              {isProject&&<label>Веха<select className="input" value={taskDraft.milestone_id} onChange={e=>setTaskDraft({...taskDraft,milestone_id:e.target.value})}><option value="">Без вехи</option>{milestones.filter(m=>m.project_id===editing.id).map(m=><option key={m.id} value={m.id}>{m.title}</option>)}</select></label>}
               <div className="grid grid-cols-2 gap-2">
                 <select aria-label="Приоритет" className="input" value={taskDraft.priority} onChange={e => setTaskDraft({...taskDraft,priority:e.target.value as TaskPriority})}>{PRIORITIES.map(p => <option key={p}>{p}</option>)}</select>
                 <select aria-label="Статус задачи" className="input" value={taskDraft.status} onChange={e => setTaskDraft({...taskDraft,status:e.target.value as TaskStatus})}>{TASK_STATUSES.map(t => <option key={t}>{t}</option>)}</select>
@@ -360,12 +371,17 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
               </div>
               <div className="flex justify-end gap-2"><button type="button" disabled={saving} className="btn-secondary" onClick={() => setTaskDraft(null)}>Отмена</button><button type="button" disabled={saving || !taskDraft.title.trim()} className="btn-primary" onClick={saveLinkedTask}>Сохранить задачу</button></div>
             </div>}
-            <div className="space-y-1 max-h-80 overflow-y-auto">
-              {!tasks.some(t => t.project_id === editing.id) && <p className="text-ink-muted">Задач пока нет.</p>}
-              {tasks.filter(t => t.project_id === editing.id).map(t => <button key={t.id} type="button" disabled={saving || !!taskDraft} onClick={() => openTask(t)} className="w-full text-left border border-border p-2 hover:bg-surface-muted">
-                <span className={t.status === 'ВЫПОЛНЕНО' ? 'line-through' : 'font-medium'}>{t.title}</span>
-                <span className="block text-ink-muted">{t.priority} · {t.status}{t.planned_date ? ' · ' + t.planned_date : ''}</span>
-              </button>)}
+            <div className="space-y-2">
+              {[...(isProject?milestones.filter(m=>m.project_id===editing.id):[]),null].map(m=>{
+                const linked=tasks.filter(t=>t.project_id===editing.id&&(m?t.milestone_id===m.id:!isProject||!milestones.some(x=>x.project_id===editing.id&&x.id===t.milestone_id)));
+                const done=linked.filter(t=>t.status==='ВЫПОЛНЕНО').length;
+                return <details key={m?.id||'none'} className="border border-border rounded-md p-2" open={m?undefined:true}>
+                  <summary className="cursor-pointer font-semibold">{m?.title||'Без вехи'} · {done}/{linked.length}{m?.deadline_date?' · '+m.deadline_date:''}</summary>
+                  {m&&<div className="flex flex-wrap gap-1 my-2"><button type="button" className="btn-secondary" onClick={()=>setMilestoneDraft({original:m,title:m.title,deadline:m.deadline_date||''})}>Изменить</button><button type="button" className="btn-secondary" disabled={saving} onClick={()=>removeMilestone(m)}>Удалить</button><button type="button" className="btn-secondary" disabled={saving||!!taskDraft} onClick={()=>openTask(undefined,m.id)}>+ Задача</button></div>}
+                  {linked.map(t=><button key={t.id} type="button" disabled={saving||!!taskDraft} onClick={()=>openTask(t)} className="w-full text-left border border-border p-2 mt-1 hover:bg-surface-muted"><span className={t.status==='ВЫПОЛНЕНО'?'line-through':'font-medium'}>{t.title}</span><span className="block text-ink-muted">{t.priority} · {t.status}{t.planned_date?' · '+t.planned_date:''}</span></button>)}
+                  {!linked.length&&<p className="text-ink-muted py-2">Задач пока нет.</p>}
+                </details>;
+              })}
             </div>
           </section>}
           </div>
