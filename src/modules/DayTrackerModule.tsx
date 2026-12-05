@@ -119,7 +119,7 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
                   const pct = Math.round((doneCount / daysInMonth) * 100);
                   return (
                     <tr key={h.id} className="border-b border-border">
-                      <td className="p-1 font-medium sticky left-0 bg-white"><div className="flex items-center gap-1"><div className="flex flex-col"><button type="button" title="Выше" aria-label="Переместить выше" disabled={habits[0]?.id===h.id} onClick={()=>moveHabit(h.id,-1)}>↑</button><button type="button" title="Ниже" aria-label="Переместить ниже" disabled={habits[habits.length-1]?.id===h.id} onClick={()=>moveHabit(h.id,1)}>↓</button></div><button type="button" className="text-left hover:underline" onClick={()=>addHabit(h)}>{h.name}{!h.is_active?" (архив)":""}</button></div></td>
+                      <td className="p-1 font-medium sticky left-0 bg-white"><div className="flex items-center gap-1"><div className="flex items-center gap-1"><button type="button" title="Выше" aria-label="Переместить выше" disabled={habits[0]?.id===h.id} onClick={()=>moveHabit(h.id,-1)}>↑</button><button type="button" title="Ниже" aria-label="Переместить ниже" disabled={habits[habits.length-1]?.id===h.id} onClick={()=>moveHabit(h.id,1)}>↓</button></div><button type="button" className="text-left hover:underline" onClick={()=>addHabit(h)}>{h.name}{!h.is_active?" (архив)":""}</button></div></td>
                       {dayList.map((d) => {
                         const isDone = logs.some((l) => l.habit_id === h.id && l.log_date === d && l.status === 'done');
                         return (
@@ -127,10 +127,11 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
                             <button
                               type="button"
                               disabled={changingHabit}
+                              aria-pressed={isDone} aria-label={`${h.name}: ${d}`}
                               onClick={() => toggleCell(h.id, d)}
-                              className={`w-5 h-5 border text-[10px] ${isDone ? 'bg-ink text-white border-ink' : 'bg-white border-border hover:border-ink'}`}
+                              className={`w-5 h-5 block mx-auto rounded-[4px] ${isDone ? 'bg-black' : 'bg-gray-300 hover:bg-gray-400'}`}
                             >
-                              {isDone ? '✓' : ''}
+                              
                             </button>
                           </td>
                         );
@@ -156,7 +157,7 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
       )}
 
       {tab === 'card' && (
-        <div className="space-y-3"><form onSubmit={saveBiometrics} className="card max-w-lg space-y-3 text-xs">
+        <div className="space-y-3"><form onSubmit={saveBiometrics} className="card w-full space-y-3 text-xs">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">Карточка дня</h2>
             <div className="flex items-center gap-1"><button type="button" className="btn-secondary" aria-label="Предыдущий день" onClick={()=>shiftDay(-1)}>←</button><input type="date" className="input w-40" value={selectedDate} onChange={(e) => e.target.value&&setSelectedDate(e.target.value)} /><button type="button" className="btn-secondary" aria-label="Следующий день" onClick={()=>shiftDay(1)}>→</button></div>
