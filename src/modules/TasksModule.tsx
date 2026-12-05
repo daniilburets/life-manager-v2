@@ -48,6 +48,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
     title: '',
     sphere_id: '',
     project_id: '',
+      milestone_id: '',
     priority: 'P3' as TaskPriority,
     status: 'ЗАПЛАНИРОВАННО' as TaskStatus,
     planned_date: today,
@@ -114,6 +115,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
       title: '',
       sphere_id: '',
       project_id: '',
+      milestone_id: '',
       priority: 'P3',
       status: 'ЗАПЛАНИРОВАННО',
       planned_date: selectedDay || today,
@@ -125,12 +127,15 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
     setModalOpen(true);
   }
 
+  const milestones=useLiveQuery(()=>db.project_milestones.filter(m=>!m.is_deleted).toArray(),[],[]);
+
   function openEdit(t: Task) {
     setEditing(t);
     setForm({
       title: t.title,
       sphere_id: t.sphere_id || '',
       project_id: t.project_id || '',
+      milestone_id: t.milestone_id || '',
       priority: t.priority,
       status: t.status,
       planned_date: t.planned_date || '',
@@ -150,6 +155,7 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
       title: form.title.trim(),
       sphere_id: form.sphere_id || null,
       project_id: form.project_id || null,
+      milestone_id: milestones.some(m=>m.id===form.milestone_id&&m.project_id===form.project_id)?form.milestone_id:null,
       priority: form.priority,
       status: form.status,
       planned_date: form.planned_date || null,
@@ -391,7 +397,8 @@ export const TasksModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
             <input className="input" required placeholder="Текст задачи" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
             <div className="grid grid-cols-2 gap-2">
               <SearchSelect options={spheres} value={form.sphere_id} placeholder="Сфера жизни" onChange={id=>setForm(f=>({...f,sphere_id:id,project_id:!id||projects.find(p=>p.id===f.project_id)?.sphere_id===id?f.project_id:''}))}/>
-              <SearchSelect options={filteredProjectsForForm} value={form.project_id} placeholder="Проект / Микросфера" onChange={id=>setForm(f=>({...f,project_id:id,sphere_id:projects.find(p=>p.id===id)?.sphere_id||f.sphere_id}))}/>
+              <SearchSelect options={filteredProjectsForForm} value={form.project_id} placeholder="Проект / Микросфера" onChange={id=>setForm(f=>({...f,project_id:id,milestone_id:id===f.project_id?f.milestone_id:"",sphere_id:projects.find(p=>p.id===id)?.sphere_id||f.sphere_id}))}/>
+              {form.project_id&&<label>Веха<select className="input" value={milestones.some(m=>m.id===form.milestone_id&&m.project_id===form.project_id)?form.milestone_id:""} onChange={e=>setForm(f=>({...f,milestone_id:e.target.value}))}><option value="">Без вехи</option>{milestones.filter(m=>m.project_id===form.project_id).map(m=><option key={m.id} value={m.id}>{m.title}</option>)}</select></label>}
             </div>
             <div className="flex gap-1">
               {PRIORITIES.map((p) => (
