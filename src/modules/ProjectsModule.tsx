@@ -111,7 +111,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
     setTaskDraft(null);
     setMilestoneDraft(null);
     setError('');
-    setForm({ name: p.name, sphere_id: p.sphere_id, status: p.status, start_date: p.start_date || '', deadline_date: p.deadline_date || '', planned_budget_hours: String(p.planned_budget_hours ?? ''), planned_budget_money: String(p.planned_budget_money ?? ''), reward_xp: String(p.reward_xp ?? 0), reward_sapphires: String(p.reward_sapphires ?? 0), color_hex: p.color_hex || '#222222' });
+    setForm({ ideal_result: p.ideal_result||"", smart_description: p.smart_description||"", project_comments: p.project_comments||"", name: p.name, sphere_id: p.sphere_id, status: p.status, start_date: p.start_date || '', deadline_date: p.deadline_date || '', planned_budget_hours: String(p.planned_budget_hours ?? ''), planned_budget_money: String(p.planned_budget_money ?? ''), reward_xp: String(p.reward_xp ?? 0), reward_sapphires: String(p.reward_sapphires ?? 0), color_hex: p.color_hex || '#222222' });
     setModalOpen(true);
   }
 
