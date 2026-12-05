@@ -17,6 +17,9 @@ export type ProjectEntityKind = 'project' | 'microsphere';
 export type ProjectStatus = 'idea' | 'active' | 'on_hold' | 'completed' | 'cancelled' | 'archived';
 
 export interface Project extends BaseEntity {
+  ideal_result?: string | null;
+  smart_description?: string | null;
+  project_comments?: string | null;
   name: string;
   entity_kind: ProjectEntityKind;
   sphere_id: string;
@@ -206,6 +209,7 @@ export interface SalaryLog extends BaseEntity {
 }
 
 export interface ProductDirectory extends BaseEntity {
+  icon?: string | null;
   photo_url?: string | null;
   name: string;
   category?: string | null;
