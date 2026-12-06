@@ -158,17 +158,37 @@ export async function pushSyncQueue(): Promise<{ pushed: number; errors: number 
   return { pushed, errors };
 }
 
+const seededUsers = new Set<string>();
+
+function shouldApplyRemote(
+  row: Record<string, any>, local: Record<string, any> | undefined, isTimer: boolean
+): boolean {
+  if (!local) return true;
+  if (isTimer && !local.ended_at && row.ended_at) return true;
+  if (row.updated_at === local.updated_at && row.user_id === local.user_id) {
+    return Object.keys(row).some(key => {
+      const value = row[key];
+      return value !== local[key] && (typeof value !== 'object' ||
+        JSON.stringify(value) !== JSON.stringify(local[key]));
+    });
+  }
+  return Date.parse(row.updated_at) >= Date.parse(local.updated_at);
+}
+
 export async function pullFromSupabase(): Promise<void> {
   const client = supabase;
   if (!client || !navigator.onLine) return;
   const { data: sessionData } = await client.auth.getSession();
   const uid = sessionData.session?.user.id;
   if (!uid) return;
-  const seed = await client.rpc('seed_initial_user_data');
-  if (seed.error) throw new Error('Не удалось проверить стартовые данные: '+seed.error.message);
+  if (!seededUsers.has(uid)) {
+    const seed = await client.rpc('seed_initial_user_data');
+    if (seed.error) throw new Error('Не удалось проверить стартовые данные: ' + seed.error.message);
+    seededUsers.add(uid);
+  }
   const failures: string[] = [];
   const dictionaries = new Map<string, Record<string, any>[]>();
-  for (const tableName of SYNCABLE_TABLES) {
+  const pullTable = async (tableName: typeof SYNCABLE_TABLES[number]) => {
     const key = LAST_SYNC_KEY+':'+uid+':'+tableName;
     const dictionary = tableName === 'sphere_of_life' || tableName === 'accounts' || tableName === 'game_metrics';
     // A browser cache reset can remove IndexedDB without clearing localStorage.
@@ -189,11 +209,12 @@ export async function pullFromSupabase(): Promise<void> {
       const tbl=db.table(tableName);
       await db.transaction('rw',tbl,db.sync_queue,async()=>{
         const pending=new Set((await db.sync_queue.where('table_name').equals(tableName).toArray()).map(x=>x.record_id));
-        for(const row of data){
-          if(pending.has(row.id))continue;
-          const local=await tbl.get(row.id);
-          if(!local||Date.parse(row.updated_at)>=Date.parse(local.updated_at)||(tableName==='accounting_time'&&!local.ended_at&&row.ended_at))await tbl.put(row);
-        }
+        const rows = data.filter(row => !pending.has(row.id));
+        const existing = await tbl.bulkGet(rows.map(row => row.id));
+        const changed = rows.filter((row, index) =>
+          shouldApplyRemote(row, existing[index], tableName === 'accounting_time')
+        );
+        if (changed.length) await tbl.bulkPut(changed);
       });
       if(dictionary)remoteRows.push(...data);
       cursor=data[data.length-1].id;
@@ -202,26 +223,48 @@ export async function pullFromSupabase(): Promise<void> {
       localStorage.setItem(key,new Date(Date.parse(next)-120000).toISOString());
       if(dictionary)dictionaries.set(tableName,remoteRows);
     }
+  };
+  // Bound request concurrency so older devices do not process all tables at once.
+  for (let index = 0; index < SYNCABLE_TABLES.length; index += 4) {
+    const results = await Promise.allSettled(SYNCABLE_TABLES.slice(index, index + 4).map(pullTable));
+    results.forEach((result, offset) => {
+      if (result.status === 'rejected') failures.push(SYNCABLE_TABLES[index + offset] + ': ' + String(result.reason));
+    });
   }
   // Remove only unmodified, unreferenced local seed copies, never server rows.
   // Keep ambiguous or referenced entries for a separate reconciliation.
   if(!failures.length && dictionaries.size===3){
     await db.transaction('rw', [...SYNCABLE_TABLES.map(t=>db.table(t)),db.sync_queue],async()=>{
-      const references=new Set<string>();
-      const queue=await db.sync_queue.toArray();
-      for(const q of queue){references.add(q.record_id);for(const value of Object.values(q.payload))if(typeof value==='string')references.add(value);}
-      for(const name of SYNCABLE_TABLES){
-        for(const row of await db.table(name).toArray()){
-          for(const [field,value] of Object.entries(row))if(field!=='id'&&typeof value==='string')references.add(value);
-        }
+      const candidatesByTable = new Map<string, string[]>();
+      for (const [name, remote] of dictionaries) {
+        const remoteKey = (row: Record<string, any>) =>
+          name === 'game_metrics' ? row.code : name === 'accounts' ? row.name + '|' + row.currency : row.name;
+        const ids = new Set(remote.map(row => row.id));
+        const keys = new Set(remote.filter(row => !row.is_deleted).map(remoteKey));
+        const candidates = await db.table<Record<string, any>, string>(name).filter(row =>
+          !ids.has(row.id) && !row.user_id && !row.is_deleted && row.created_at === row.updated_at &&
+          keys.has(remoteKey(row)) && (name !== 'accounts' || Number(row.balance) === 0)
+        ).primaryKeys();
+        if (candidates.length) candidatesByTable.set(name, candidates);
       }
-      for(const [name,remote] of dictionaries){
-        const tbl=db.table(name);
-        const ids=new Set(remote.map(r=>r.id));
-        const remoteKey=(r:Record<string,any>)=>name==='game_metrics'?r.code:name==='accounts'?r.name+'|'+r.currency:r.name;
-        const keys=new Set(remote.filter(r=>!r.is_deleted).map(remoteKey));
-        const candidates=(await tbl.toArray()).filter(r=>!ids.has(r.id)&&!r.user_id&&!r.is_deleted&&r.created_at===r.updated_at&&!references.has(r.id)&&keys.has(remoteKey(r))&&(name!=='accounts'||Number(r.balance)===0));
-        if(candidates.length)await tbl.bulkDelete(candidates.map(r=>r.id));
+      if (!candidatesByTable.size) return;
+
+      const references = new Set<string>();
+      const queue = await db.sync_queue.toArray();
+      for (const entry of queue) {
+        references.add(entry.record_id);
+        for (const value of Object.values(entry.payload)) if (typeof value === 'string') references.add(value);
+      }
+      for (const name of SYNCABLE_TABLES) {
+        await db.table(name).each(row => {
+          for (const [field, value] of Object.entries(row)) {
+            if (field !== 'id' && typeof value === 'string') references.add(value);
+          }
+        });
+      }
+      for (const [name, candidates] of candidatesByTable) {
+        const unreferenced = candidates.filter(id => !references.has(id));
+        if (unreferenced.length) await db.table(name).bulkDelete(unreferenced);
       }
     });
   }
@@ -251,7 +294,14 @@ export function refreshTimerState():Promise<void>{
     if(current.error)throw current.error;
     await db.transaction('rw',db.accounting_time,db.sync_queue,async()=>{
       const pending=new Set((await db.sync_queue.where('table_name').equals('accounting_time').toArray()).map(q=>q.record_id));
-      for(const row of [...(active.data||[]),...(current.data||[])]){if(pending.has(row.id))continue;const local=await db.accounting_time.get(row.id);if(!local||Date.parse(row.updated_at)>=Date.parse(local.updated_at)||(!local.ended_at&&row.ended_at))await db.accounting_time.put(row as AccountingTime);}
+      const remote = new Map<string, AccountingTime>();
+      for (const row of [...(active.data || []), ...(current.data || [])]) {
+        if (!pending.has(row.id)) remote.set(row.id, row as AccountingTime);
+      }
+      const rows = [...remote.values()];
+      const existing = await db.accounting_time.bulkGet(rows.map(row => row.id));
+      const changed = rows.filter((row, index) => shouldApplyRemote(row, existing[index], true));
+      if (changed.length) await db.accounting_time.bulkPut(changed);
     });
   })().finally(()=>{timerPull=null;});
   return timerPull;
