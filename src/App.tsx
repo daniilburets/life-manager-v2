@@ -1,21 +1,26 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { liveQuery } from 'dexie';
 import { db } from './lib/db';
 import { supabase } from './lib/supabase';
 import { ensureLocalSeedData, fullSync, subscribeTimerRealtime, refreshTimerState } from './lib/sync';
 import { AuthGate } from './components/AuthGate';
 import { DashboardModule } from './modules/DashboardModule';
-import { TasksModule } from './modules/TasksModule';
-import { ProjectsModule } from './modules/ProjectsModule';
-import { TimeTrackerModule } from './modules/TimeTrackerModule';
-import { DayTrackerModule } from './modules/DayTrackerModule';
-import { FinancesModule } from './modules/FinancesModule';
-import { MoodModule } from './modules/MoodModule';
-import { WishlistModule } from './modules/WishlistModule';
-import { StorageModule } from './modules/StorageModule';
-import { InventoryModule, NutritionModule, ReadingModule, CorrelationsModule } from './modules/OtherModules';
 import type { TabKey } from './types/models';
 import type { ShellProps } from './types/shell';
+
+const TasksModule = lazy(() => import('./modules/TasksModule').then(module => ({ default: module.TasksModule })));
+const ProjectsModule = lazy(() => import('./modules/ProjectsModule').then(module => ({ default: module.ProjectsModule })));
+const TimeTrackerModule = lazy(() => import('./modules/TimeTrackerModule').then(module => ({ default: module.TimeTrackerModule })));
+const DayTrackerModule = lazy(() => import('./modules/DayTrackerModule').then(module => ({ default: module.DayTrackerModule })));
+const FinancesModule = lazy(() => import('./modules/FinancesModule').then(module => ({ default: module.FinancesModule })));
+const MoodModule = lazy(() => import('./modules/MoodModule').then(module => ({ default: module.MoodModule })));
+const WishlistModule = lazy(() => import('./modules/WishlistModule').then(module => ({ default: module.WishlistModule })));
+const StorageModule = lazy(() => import('./modules/StorageModule').then(module => ({ default: module.StorageModule })));
+const InventoryModule = lazy(() => import('./modules/OtherModules').then(module => ({ default: module.InventoryModule })));
+const NutritionModule = lazy(() => import('./modules/OtherModules').then(module => ({ default: module.NutritionModule })));
+const ReadingModule = lazy(() => import('./modules/OtherModules').then(module => ({ default: module.ReadingModule })));
+const CorrelationsModule = lazy(() => import('./modules/OtherModules').then(module => ({ default: module.CorrelationsModule })));
+
 
 export const App: React.FC = () => {
   const [sessionReady, setSessionReady] = useState(false);
@@ -67,8 +72,12 @@ export const App: React.FC = () => {
     },error:console.warn});
     sync();timer();
     const unsubRealtime=subscribeTimerRealtime();
-    const periodic=window.setInterval(sync,30000);
-    const timerPoll=window.setInterval(timer,5000);
+    const periodic=window.setInterval(() => {
+      if (document.visibilityState === 'visible') sync();
+    },30000);
+    const timerPoll=window.setInterval(() => {
+      if (document.visibilityState === 'visible') timer();
+    },5000);
     window.addEventListener('online',onVisible);window.addEventListener('focus',onVisible);
     document.addEventListener('visibilitychange',onVisible);
     return ()=>{queue.unsubscribe();unsubRealtime();window.clearTimeout(debounce);window.clearInterval(periodic);window.clearInterval(timerPoll);window.removeEventListener('online',onVisible);window.removeEventListener('focus',onVisible);document.removeEventListener('visibilitychange',onVisible);};
@@ -92,42 +101,46 @@ export const App: React.FC = () => {
     onSignOut: supabase && authenticated ? () => supabase?.auth.signOut() : undefined,
   };
 
-  switch (activeTab) {
-    case 'tasks':
-      return <TasksModule shell={shell} />;
-    case 'projects':
-      return <ProjectsModule shell={shell} kind="project" />;
-    case 'microspheres':
-      return <ProjectsModule shell={shell} kind="microsphere" />;
-    case 'time':
-      return <TimeTrackerModule shell={shell} />;
-    case 'day':
-      return <DayTrackerModule shell={shell} />;
-    case 'finances':
-      return <FinancesModule shell={shell} />;
-    case 'mood':
-      return <MoodModule shell={shell} />;
-    case 'wishlist':
-      return <WishlistModule shell={shell} />;
-    case 'storage':
-      return <StorageModule shell={shell} />;
-    case 'inventory':
-      return <InventoryModule shell={shell} />;
-    case 'consumables':
-      return <InventoryModule shell={shell} consumablesOnly />;
-    case 'food_diary':
-      return <NutritionModule shell={shell} sub="diary" />;
-    case 'food_stock':
-      return <NutritionModule shell={shell} sub="stock" />;
-    case 'products':
-      return <NutritionModule shell={shell} sub="products" />;
-    case 'reading':
-      return <ReadingModule shell={shell} />;
-    case 'correlations':
-      return <CorrelationsModule shell={shell} />;
-    default:
-      return <DashboardModule shell={shell} />;
+  function renderModule() {
+    switch (activeTab) {
+      case 'tasks':
+        return <TasksModule shell={shell} />;
+      case 'projects':
+        return <ProjectsModule shell={shell} kind="project" />;
+      case 'microspheres':
+        return <ProjectsModule shell={shell} kind="microsphere" />;
+      case 'time':
+        return <TimeTrackerModule shell={shell} />;
+      case 'day':
+        return <DayTrackerModule shell={shell} />;
+      case 'finances':
+        return <FinancesModule shell={shell} />;
+      case 'mood':
+        return <MoodModule shell={shell} />;
+      case 'wishlist':
+        return <WishlistModule shell={shell} />;
+      case 'storage':
+        return <StorageModule shell={shell} />;
+      case 'inventory':
+        return <InventoryModule shell={shell} />;
+      case 'consumables':
+        return <InventoryModule shell={shell} consumablesOnly />;
+      case 'food_diary':
+        return <NutritionModule shell={shell} sub="diary" />;
+      case 'food_stock':
+        return <NutritionModule shell={shell} sub="stock" />;
+      case 'products':
+        return <NutritionModule shell={shell} sub="products" />;
+      case 'reading':
+        return <ReadingModule shell={shell} />;
+      case 'correlations':
+        return <CorrelationsModule shell={shell} />;
+      default:
+        return <DashboardModule shell={shell} />;
+    }
   }
+
+  return <Suspense fallback={<div role="status" className="p-4 text-xs">Загрузка раздела…</div>}>{renderModule()}</Suspense>;
 };
 
 export default App;

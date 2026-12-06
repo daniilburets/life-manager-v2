@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Menu, X, RefreshCw, Square, Wifi, WifiOff, LogOut, LayoutDashboard, ListTodo, Clock, Folder, Layers, CalendarDays, Heart, Wallet, Gift, Package, Archive, Utensils, Refrigerator, BookOpen, ChartNoAxesCombined, SlidersHorizontal, Gem, Star, ChevronRight } from 'lucide-react';
 import { db, upsertLocal } from '../lib/db';
+import { ElapsedTime } from './ElapsedTime';
 import { SearchSelect } from './SearchSelect';
 import { APP_TABS, TabKey, AccountingTime } from '../types/models';
 
@@ -14,13 +15,6 @@ interface LayoutProps {
   syncError?: string;
   onManualSync: () => void;
   onSignOut?: () => void;
-}
-
-function formatDuration(sec: number): string {
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
 }
 
 export const Layout: React.FC<LayoutProps> = ({
@@ -56,7 +50,6 @@ export const Layout: React.FC<LayoutProps> = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [toolsOpen,setToolsOpen]=useState(true);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [tick, setTick] = useState(Date.now());
 
   const pendingCount = useLiveQuery(() => db.sync_queue.count(), [], 0);
   const metrics = useLiveQuery(() => db.game_metrics.filter((m) => !m.is_deleted && m.is_active_mvp).toArray(), [], []);
@@ -77,12 +70,6 @@ export const Layout: React.FC<LayoutProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    if (!activeTimer) return;
-    const id = setInterval(() => setTick(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [activeTimer]);
-
   const totalRub = accounts.filter(a=>a.name.trim().toLocaleLowerCase('ru-RU')!=='кредитка (сбер)').reduce((acc, a) => acc + Number(a.balance) * Number(a.fx_rate_to_rub || 1), 0);
   const metricVal = (code: string) => {
     if (code === 'money') return Math.round(totalRub).toLocaleString('ru-RU') + ' ₽';
@@ -101,10 +88,6 @@ export const Layout: React.FC<LayoutProps> = ({
       await upsertLocal('accounting_time',{...current,ended_at:endedAt,duration_sec:Math.max(0,Math.floor((Date.parse(endedAt)-Date.parse(current.started_at))/1000))});
     });
   }
-
-  const elapsedSec = activeTimer
-    ? Math.max(0, Math.floor((tick - Date.parse(activeTimer.started_at)) / 1000))
-    : 0;
 
   const labels:Record<TabKey,string>={dashboard:'Главная',tasks:'Задачи',time:'Трекер времени',projects:'Проекты',microspheres:'Микросферы',day:'День и привычки',mood:'Настроение',finances:'Трекер финансов',wishlist:'Wish-лист',inventory:'Инвентарь',storage:'Места хранения',consumables:'Расходники',food_diary:'Дневник питания',food_stock:'Запасы продуктов',products:'Справочник продуктов',reading:'Чтение',correlations:'Корреляции'};
   const icons={dashboard:LayoutDashboard,tasks:ListTodo,time:Clock,projects:Folder,microspheres:Layers,day:CalendarDays,mood:Heart,finances:Wallet,wishlist:Gift,inventory:Package,storage:Archive,consumables:Archive,food_diary:Utensils,food_stock:Refrigerator,products:BookOpen,reading:BookOpen,correlations:ChartNoAxesCombined};
@@ -128,7 +111,7 @@ export const Layout: React.FC<LayoutProps> = ({
               <div className="lm-metric"><span>Физ. здоровье</span><b>{metricVal('physical_health')}</b></div>
               <div className="lm-metric"><span>Псих. здоровье</span><b>{metricVal('mental_health')}</b></div>
             </div>
-            {activeTimer&&<div className="lm-header-timer"><span className="lm-timer-dot"/><button type="button" className="text-left min-w-0" title="Редактировать таймер" onClick={()=>openTimer(activeTimer)}><span className="block truncate text-xs">{activeTimer.description||'Без названия'}</span><b className="tabular-nums">{formatDuration(elapsedSec)}</b></button><button type="button" onClick={stopActiveTimer} className="btn-ghost" title="Стоп" aria-label="Остановить таймер"><Square size={16}/></button></div>}
+            {activeTimer&&<div className="lm-header-timer"><span className="lm-timer-dot"/><button type="button" className="text-left min-w-0" title="Редактировать таймер" onClick={()=>openTimer(activeTimer)}><span className="block truncate text-xs">{activeTimer.description||'Без названия'}</span><b className="tabular-nums"><ElapsedTime startedAt={activeTimer.started_at} /></b></button><button type="button" onClick={stopActiveTimer} className="btn-ghost" title="Стоп" aria-label="Остановить таймер"><Square size={16}/></button></div>}
           </div>
         </header>
         <div className="lm-content-layout">

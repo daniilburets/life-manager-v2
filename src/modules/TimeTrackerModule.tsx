@@ -2,6 +2,7 @@ import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Play, Square, RotateCcw, Plus, Edit2 } from 'lucide-react';
 import { SearchSelect } from '../components/SearchSelect';
+import { ElapsedTime } from '../components/ElapsedTime';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal, softDeleteLocal } from '../lib/db';
 import { AccountingTime, todayISO } from '../types/models';
@@ -53,12 +54,21 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
   const [sphereId, setSphereId] = useState('');
   const [isTask, setIsTask] = useState(false);
 
-  const logs = useLiveQuery(() => db.accounting_time.filter((l) => !l.is_deleted).reverse().sortBy('started_at'), [], []);
+  const logs = useLiveQuery(() => db.accounting_time.orderBy('started_at').reverse().filter(l => !l.is_deleted).toArray(), [], []);
   const spheres = useLiveQuery(() => db.sphere_of_life.filter((s) => !s.is_deleted).sortBy('sort_order'), [], []);
   const projects = useLiveQuery(() => db.projects.filter((p) => !p.is_deleted).toArray(), [], []);
   const activeTimer = logs.find((l) => !l.ended_at);
   const [tick,setTick]=useState(Date.now());
-  useEffect(()=>{setTick(Date.now());const timer=window.setInterval(()=>setTick(Date.now()),activeTimer?1000:15000);return ()=>window.clearInterval(timer);},[activeTimer?.id,activeTimer?.started_at]);
+  useEffect(() => {
+    const update = () => setTick(Date.now());
+    update();
+    const interval = window.setInterval(update, 15000);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, []);
 
 
   const suggestions = useMemo(() => {
@@ -138,6 +148,7 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
     const nextStart=d.kind==='end'?d.start:d.kind==='start'?Math.min(d.end-60000,d.start+delta):shift(d.start);
     const nextEnd=d.kind==='start'?d.end:d.kind==='end'?Math.max(d.start+60000,d.end+delta):nextStart+(d.end-d.start);
     const next={...d,moved:true,nextStart,nextEnd,dx:dayDelta*d.dayWidth,dy:(d.kind==='end'?nextEnd-d.end:nextStart-shift(d.start)+delta)/60000/1440*gridHeight};
+    if (d.moved && d.nextStart === nextStart && d.nextEnd === nextEnd && d.dx === next.dx) return;
     dragRef.current=next;setDrag(next);
   }
   async function finishDrag(e:React.PointerEvent<HTMLButtonElement>,cancel=false){
@@ -154,9 +165,29 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
 
   const now=new Date(tick);
   const today=localDate(now);
-  const days=Array.from({length:7},(_,i)=>addDays(week,i));
-  const totalWeek=logs.reduce((a,l)=>a+overlap(l,monday(now),addDays(monday(now),7)),0);
-  const totalMonth=logs.reduce((a,l)=>a+overlap(l,new Date(now.getFullYear(),now.getMonth(),1),new Date(now.getFullYear(),now.getMonth()+1,1)),0);
+  const days = useMemo(() => Array.from({ length: 7 }, (_, index) => addDays(week, index)), [week]);
+  const weekLogs = useMemo(() => {
+    if (mode !== 'week') return [];
+    const end = addDays(week, 7).getTime();
+    return logs.flatMap(log => {
+      const start = Date.parse(log.started_at);
+      const finish = log.ended_at ? Date.parse(log.ended_at) : null;
+      return start < end && (finish === null || finish > week.getTime()) ? [{ log, start, finish }] : [];
+    }).sort((a, b) => a.start - b.start);
+  }, [logs, mode, week]);
+  const { totalWeek, totalMonth, totalTodayHours } = useMemo(() => {
+    const date = new Date(today + 'T00:00:00');
+    const weekStart = monday(date);
+    const weekEnd = addDays(weekStart, 7);
+    const monthStart = new Date(date.getFullYear(), date.getMonth(), 1);
+    const monthEnd = new Date(date.getFullYear(), date.getMonth() + 1, 1);
+    const tomorrow = addDays(date, 1);
+    return {
+      totalWeek: logs.reduce((total, log) => total + overlap(log, weekStart, weekEnd), 0),
+      totalMonth: logs.reduce((total, log) => total + overlap(log, monthStart, monthEnd), 0),
+      totalTodayHours: logs.reduce((total, log) => total + overlap(log, date, tomorrow), 0),
+    };
+  }, [logs, today]);
   function openEntry(l?:AccountingTime,at?:Date){
     const end=at?new Date(at.getTime()+3600000):new Date(),start=at||new Date(end.getTime()-3600000);
     setError('');
@@ -175,36 +206,41 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
       setDraft(null);
     }catch(e){setError(e instanceof Error?e.message:'Ошибка сохранения');}finally{setSaving(false);}
   }
-  const columns:{key:string;label:string;value:(l:AccountingTime)=>string|number;display?:(l:AccountingTime)=>string}[]=[
+  const columns = useMemo<{key:string;label:string;value:(l:AccountingTime)=>string|number;display?:(l:AccountingTime)=>string}[]>(() => [
     {key:'description',label:'Описание',value:l=>l.description},{key:'sphere',label:'Сфера',value:l=>spheres.find(s=>s.id===l.sphere_id)?.name||l.sphere_id},
     {key:'project',label:'Проект',value:l=>projects.find(p=>p.id===l.project_id)?.name||''},
     {key:'start',label:'Начало',value:l=>l.started_at,display:l=>new Date(l.started_at).toLocaleString('ru-RU')},
     {key:'end',label:'Конец',value:l=>l.ended_at||'',display:l=>l.ended_at?new Date(l.ended_at).toLocaleString('ru-RU'):'Активен'},
     {key:'duration',label:'Минуты',value:l=>l.duration_sec==null?'':Math.round(l.duration_sec/60*100)/100},
     {key:'tags',label:'Теги',value:l=>(l.tags||[]).join(', ')}
-  ];
-  const rows=logs.filter(l=>columns.every(c=>[String(c.value(l)),c.display?.(l)||''].some(v=>v.toLowerCase().includes((filters[c.key]||'').toLowerCase())))).sort((a,b)=>{const c=columns.find(c=>c.key===sort.key)!;const x=c.value(a),y=c.value(b);return (sort.desc?-1:1)*(typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y),'ru',{numeric:true}));});
-
-  const hoursBySphere = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const l of logs) {
-      const start=new Date(today+'T00:00:00');
-      const h=overlap(l,start,addDays(start,1));
-      if(h)map[l.sphere_id]=(map[l.sphere_id]||0)+h;
-    }
-    return map;
-  }, [logs, today]);
+  ], [spheres, projects]);
+  const rows = useMemo(() => {
+    if (mode !== 'table') return [];
+    const applied = columns.flatMap(column => {
+      const filter = (filters[column.key] || '').toLowerCase();
+      return filter ? [{ column, filter }] : [];
+    });
+    const column = columns.find(column => column.key === sort.key)!;
+    const direction = sort.desc ? -1 : 1;
+    const collator = new Intl.Collator('ru', { numeric: true });
+    return logs.filter(log => applied.every(({ column, filter }) =>
+      String(column.value(log)).toLowerCase().includes(filter) ||
+      (column.display?.(log) || '').toLowerCase().includes(filter)
+    )).sort((a, b) => {
+      const x = column.value(a), y = column.value(b);
+      return direction * (typeof x === 'number' && typeof y === 'number' ? x - y : collator.compare(String(x), String(y)));
+    });
+  }, [mode, logs, columns, filters, sort]);
 
   const periodStart=period==='week'?monday(now):period==='lastweek'?addDays(monday(now),-7):period==='month'?new Date(now.getFullYear(),now.getMonth(),1):period==='lastmonth'?new Date(now.getFullYear(),now.getMonth()-1,1):new Date(fromDate+'T00:00:00');
   const periodEnd=period==='week'?addDays(monday(now),7):period==='lastweek'?monday(now):period==='month'?new Date(now.getFullYear(),now.getMonth()+1,1):period==='lastmonth'?new Date(now.getFullYear(),now.getMonth(),1):addDays(new Date(toDate+'T00:00:00'),1);
-  const analysisLogs=logs.filter(l=>(!sphereIds.length||sphereIds.includes(l.sphere_id))&&(!projectIds.length||projectIds.includes(l.project_id||''))&&overlap(l,periodStart,periodEnd)>0);
+  const analysisLogs=mode==='analytics'?logs.filter(l=>(!sphereIds.length||sphereIds.includes(l.sphere_id))&&(!projectIds.length||projectIds.includes(l.project_id||''))&&overlap(l,periodStart,periodEnd)>0):[];
   const groups=(kind:'sphere'|'project')=>{const map=new Map<string,Slice>();for(const l of analysisLogs){const id=kind==='sphere'?l.sphere_id:l.project_id||'';const obj=kind==='sphere'?spheres.find(s=>s.id===id):projects.find(p=>p.id===id);const previous=map.get(id);map.set(id,{name:obj?.name||(kind==='project'?'Без проекта':'Без сферы'),color:obj?.color_hex||'#9ca3af',hours:(previous?.hours||0)+overlap(l,periodStart,periodEnd)});}return Array.from(map.values()).sort((a,b)=>b.hours-a.hours);};
   const daily:{date:string;hours:number}[]=[];
   if(mode==='analytics'&&periodEnd>periodStart){for(let day=periodStart;day<periodEnd&&daily.length<3660;day=addDays(day,1)){daily.push({date:localDate(day),hours:analysisLogs.reduce((a,l)=>a+overlap(l,day,addDays(day,1)),0)});}}
   const maxHours=Math.max(1,...daily.map(d=>d.hours));
   async function removeEntry(){if(!draft?.original||saving||!confirm('Удалить запись времени?'))return;setSaving(true);try{await softDeleteLocal('accounting_time',draft.original.id);setDraft(null);}catch(e){setError(String(e));}finally{setSaving(false);}}
   async function repeatEntry(){if(!draft?.original||saving)return;setSaving(true);try{const l=await db.accounting_time.get(draft.original.id);if(!l||l.is_deleted)throw Error('Запись не найдена');await startTimer({description:l.description,sphere_id:l.sphere_id,project_id:l.project_id,task_id:l.task_id,tags:l.tags});setDraft(null);}catch(e){setError(String(e));}finally{setSaving(false);}}
-  const totalTodayHours = Object.values(hoursBySphere).reduce((a, b) => a + b, 0);
 
   const sidebar = (
     <div className="space-y-2 text-xs">
@@ -231,7 +267,7 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
       <h1 className="text-lg font-semibold mb-3">Трекер времени</h1>
 
       <div className="mb-5">
-          {activeTimer?<section className="card lm-active-timer p-6 space-y-4 text-center"><p className="text-xs text-ink-muted">Таймер работает</p><h2 className="text-lg font-semibold break-words">{activeTimer.description}</h2><div className="font-semibold tabular-nums" style={{fontSize:'clamp(2rem,6vw,5rem)',lineHeight:1.2}}>{hms(Math.max(0,(tick-Date.parse(activeTimer.started_at))/1000))}</div><p className="text-xs text-ink-muted">{spheres.find(s=>s.id===activeTimer.sphere_id)?.name}{projects.find(p=>p.id===activeTimer.project_id)?' · '+projects.find(p=>p.id===activeTimer.project_id)?.name:''}</p><div className="flex flex-wrap justify-center gap-3"><button className="btn-secondary px-5 py-3" onClick={()=>openEntry(activeTimer)}><Edit2 size={16}/> Редактировать</button><button className="btn-primary px-5 py-3" onClick={stopTimer}><Square size={16}/> Стоп</button></div></section>:(
+          {activeTimer?<section className="card lm-active-timer p-6 space-y-4 text-center"><p className="text-xs text-ink-muted">Таймер работает</p><h2 className="text-lg font-semibold break-words">{activeTimer.description}</h2><div className="font-semibold tabular-nums" style={{fontSize:'clamp(2rem,6vw,5rem)',lineHeight:1.2}}><ElapsedTime startedAt={activeTimer.started_at} /></div><p className="text-xs text-ink-muted">{spheres.find(s=>s.id===activeTimer.sphere_id)?.name}{projects.find(p=>p.id===activeTimer.project_id)?' · '+projects.find(p=>p.id===activeTimer.project_id)?.name:''}</p><div className="flex flex-wrap justify-center gap-3"><button className="btn-secondary px-5 py-3" onClick={()=>openEntry(activeTimer)}><Edit2 size={16}/> Редактировать</button><button className="btn-primary px-5 py-3" onClick={stopTimer}><Square size={16}/> Стоп</button></div></section>:(
 <div className="card space-y-4 p-6"><h2 className="text-lg font-semibold">Начать отслеживание</h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
               <div className="relative">
@@ -266,15 +302,9 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
                 <span>Является задачей (добавить в трекер задач, если нет одноименной)</span>
               </label>
               <div className="flex gap-2">
-                {activeTimer ? (
-                  <button className="btn-primary" onClick={stopTimer}>
-                    <Square className="w-3.5 h-3.5" /> Стоп
-                  </button>
-                ) : (
-                  <button className="btn-primary px-6 py-3 text-base" onClick={() => startTimer()}>
-                    <Play className="w-3.5 h-3.5" /> Старт
-                  </button>
-                )}
+                <button className="btn-primary px-6 py-3 text-base" onClick={() => startTimer()}>
+                  <Play className="w-3.5 h-3.5" /> Старт
+                </button>
               </div>
             </div>
           </div>
@@ -288,7 +318,7 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
             {logs.slice(0, 25).map((l) => {
               const sp = spheres.find((s) => s.id === l.sphere_id);
               const pr = projects.find((p) => p.id === l.project_id);
-              const mins = l.duration_sec ? Math.round(l.duration_sec / 60) : null;
+              const mins = l.ended_at ? Math.round((l.duration_sec ?? 0) / 60) : null;
               return (
                 <div key={l.id} className="border border-border p-2.5 flex items-center justify-between gap-2 text-xs bg-white">
                   <div className="min-w-0">
@@ -322,7 +352,7 @@ export const TimeTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) =>
           <div className="flex flex-wrap gap-2 items-center"><button className="btn-secondary" onClick={()=>setWeek(w=>addDays(w,-7))}>←</button><b>{localDate(week)} — {localDate(days[6])}</b><button className="btn-secondary" onClick={()=>setWeek(w=>addDays(w,7))}>→</button><button className="btn-secondary" onClick={()=>setWeek(monday(new Date()))}>Сегодня</button><input aria-label="Выбрать неделю" type="date" className="input max-w-[170px]" value={localDate(week)} onChange={e=>{if(e.target.value)setWeek(monday(new Date(e.target.value+'T00:00:00')));}}/><label className="flex items-center gap-2 text-xs">Масштаб<select className="input w-auto" value={zoom} onChange={e=>setZoom(Number(e.target.value))}>{[120,60,30,10,5].map(m=><option key={m} value={m}>{m===120?'2 часа':m===60?'1 час':m+' мин'}</option>)}</select></label></div><p className="text-xs text-ink-muted">Перетаскивайте завершённые блоки; потяните за верхний или нижний край для изменения длительности.</p>
           <div className="min-w-[760px] grid text-xs" style={{gridTemplateColumns:'48px repeat(7,minmax(0,1fr))'}}><div/>{days.map(d=><div key={localDate(d)} className="text-center font-semibold border-b border-border p-2">{d.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'numeric'})}</div>)}
           <div className="relative" style={{height:gridHeight}}>{Array.from({length:1440/zoom},(_,h)=><span key={h} className="absolute text-ink-muted" style={{top:h*64}}>{String(Math.floor(h*zoom/60)).padStart(2,'0')}:{String(h*zoom%60).padStart(2,'0')}</span>)}</div>
-          {days.map(d=>{const next=addDays(d,1),a=d.getTime(),b=next.getTime();const entries=logs.filter(l=>Date.parse(l.started_at)<b&&Date.parse(l.ended_at||now.toISOString())>a).sort((x,y)=>Date.parse(x.started_at)-Date.parse(y.started_at));const lanes:number[]=[];const blocks=entries.map(l=>{const start=Math.max(a,Date.parse(l.started_at)),end=Math.min(b,Date.parse(l.ended_at||now.toISOString()));let lane=lanes.findIndex(x=>x<=start);if(lane<0)lane=lanes.length;lanes[lane]=end;return {l,start,end,lane};});return <div key={localDate(d)} className="relative border-l border-border cursor-pointer" style={{height:gridHeight}} onClick={e=>{if((e.target as HTMLElement).closest('button'))return;const rect=e.currentTarget.getBoundingClientRect();const minute=Math.max(0,Math.min(1380,Math.floor((e.clientY-rect.top)/rect.height*1440/snap)*snap));const start=new Date(d);start.setHours(0,minute,0,0);openEntry(undefined,start);}}>{Array.from({length:1440/zoom},(_,h)=><div key={h} className="absolute w-full border-t border-border" style={{top:h*64}}/>)}{localDate(d)===today&&<div aria-hidden="true" className="absolute z-10 pointer-events-none w-full border-t-2 border-[#4a9ee8]" style={{top:(now.getTime()-a)/(b-a)*gridHeight}}/>}{blocks.map(({l,start,end,lane})=>{const color=projects.find(p=>p.id===l.project_id)?.color_hex||spheres.find(s=>s.id===l.sphere_id)?.color_hex||'#555555';const width=100/Math.max(1,lanes.length);return <button key={l.id} title={l.description+' '+new Date(start).toLocaleTimeString('ru-RU')+' — '+new Date(end).toLocaleTimeString('ru-RU')} onPointerDown={e=>beginDrag(e,l,localDate(d))} onPointerMove={moveDrag} onPointerUp={e=>void finishDrag(e)} onPointerCancel={e=>void finishDrag(e,true)} onClick={e=>{e.stopPropagation();if(Date.now()>suppressClick.current)openEntry(l);}} className="lm-time-block absolute overflow-hidden text-left" style={{top:(start-a)/(b-a)*gridHeight,height:Math.max(4,(end-start)/(b-a)*gridHeight),left:lane*width+'%',width:width+'%',backgroundColor:'color-mix(in srgb, '+color+' 24%, white)',borderLeft:'3px solid '+color,touchAction:l.ended_at?'none':'auto',cursor:l.ended_at?'grab':'pointer',...(drag?.id===l.id&&drag.day===localDate(d)?{zIndex:25,opacity:.85,transform:'translate('+drag.dx+'px,'+(drag.kind==='end'?0:(drag.nextStart-drag.start-(drag.kind==='move'?Math.round(drag.dx/drag.dayWidth)*86400000:0))/60000/1440*gridHeight)+'px)',height:Math.max(4,(end-start+(drag.kind==='move'?0:(drag.nextEnd-drag.nextStart)-(drag.end-drag.start)))/(b-a)*gridHeight)}:{})}}><span className="font-semibold block">{l.description}{projects.find(p=>p.id===l.project_id)?.name?', '+projects.find(p=>p.id===l.project_id)?.name:''}</span><span className="block font-mono text-ink-muted">{hms((Date.parse(l.ended_at||now.toISOString())-Date.parse(l.started_at))/1000)}</span></button>;})}</div>;})}</div>
+          {days.map(d=>{const next=addDays(d,1),a=d.getTime(),b=next.getTime();const entries=weekLogs.filter(entry=>entry.start<b&&(entry.finish??tick)>a);const lanes:number[]=[];const blocks=entries.map(({log:l,start:startedAt,finish})=>{const start=Math.max(a,startedAt),end=Math.min(b,finish??tick);let lane=lanes.findIndex(x=>x<=start);if(lane<0)lane=lanes.length;lanes[lane]=end;return {l,start,end,lane};});return <div key={localDate(d)} className="relative border-l border-border cursor-pointer" style={{height:gridHeight,backgroundImage:'repeating-linear-gradient(to bottom, var(--color-border, #e5e7eb) 0 1px, transparent 1px 64px)'}} onClick={e=>{if((e.target as HTMLElement).closest('button'))return;const rect=e.currentTarget.getBoundingClientRect();const minute=Math.max(0,Math.min(1380,Math.floor((e.clientY-rect.top)/rect.height*1440/snap)*snap));const start=new Date(d);start.setHours(0,minute,0,0);openEntry(undefined,start);}}>{localDate(d)===today&&<div aria-hidden="true" className="absolute z-10 pointer-events-none w-full border-t-2 border-[#4a9ee8]" style={{top:(now.getTime()-a)/(b-a)*gridHeight}}/>}{blocks.map(({l,start,end,lane})=>{const color=projects.find(p=>p.id===l.project_id)?.color_hex||spheres.find(s=>s.id===l.sphere_id)?.color_hex||'#555555';const width=100/Math.max(1,lanes.length);return <button key={l.id} title={l.description+' '+new Date(start).toLocaleTimeString('ru-RU')+' — '+new Date(end).toLocaleTimeString('ru-RU')} onPointerDown={e=>beginDrag(e,l,localDate(d))} onPointerMove={moveDrag} onPointerUp={e=>void finishDrag(e)} onPointerCancel={e=>void finishDrag(e,true)} onClick={e=>{e.stopPropagation();if(Date.now()>suppressClick.current)openEntry(l);}} className="lm-time-block absolute overflow-hidden text-left" style={{top:(start-a)/(b-a)*gridHeight,height:Math.max(4,(end-start)/(b-a)*gridHeight),left:lane*width+'%',width:width+'%',backgroundColor:'color-mix(in srgb, '+color+' 24%, white)',borderLeft:'3px solid '+color,touchAction:l.ended_at?'none':'auto',cursor:l.ended_at?'grab':'pointer',...(drag?.id===l.id&&drag.day===localDate(d)?{zIndex:25,opacity:.85,transform:'translate('+drag.dx+'px,'+(drag.kind==='end'?0:(drag.nextStart-drag.start-(drag.kind==='move'?Math.round(drag.dx/drag.dayWidth)*86400000:0))/60000/1440*gridHeight)+'px)',height:Math.max(4,(end-start+(drag.kind==='move'?0:(drag.nextEnd-drag.nextStart)-(drag.end-drag.start)))/(b-a)*gridHeight)}:{})}}><span className="font-semibold block">{l.description}{projects.find(p=>p.id===l.project_id)?.name?', '+projects.find(p=>p.id===l.project_id)?.name:''}</span><span className="block font-mono text-ink-muted">{l.ended_at ? hms((Date.parse(l.ended_at)-Date.parse(l.started_at))/1000) : <ElapsedTime startedAt={l.started_at} />}</span></button>;})}</div>;})}</div>
         </div>
       ) : (
         <div className="space-y-3">
