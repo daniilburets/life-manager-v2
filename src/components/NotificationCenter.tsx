@@ -35,7 +35,7 @@ export const NotificationCenter:React.FC<{onSelectTab:(tab:TabKey)=>void}> = ({o
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
   const [quietFrom,setQuietFrom]=useState(''),[quietTo,setQuietTo]=useState(''),[hideContent,setHideContent]=useState(false);
   const [deviceName,setDeviceName]=useState('');
-  const [pushKey,setPushKey]=useState(import.meta.env.VITE_VAPID_PUBLIC_KEY||'');
+  const pushKey=((import.meta as unknown as {env:Record<string,string|undefined>}).env.VITE_VAPID_PUBLIC_KEY)||'';
   const unread=inbox.filter(n=>!n.read_at&&!n.archived_at).length;
   const refresh=useCallback(async()=>{
     if(!supabase)return;
