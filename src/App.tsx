@@ -26,7 +26,15 @@ export const App: React.FC = () => {
   const [sessionReady, setSessionReady] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [localOnly, setLocalOnly] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabKey>('dashboard');
+  const [activeTab, setActiveTab] = useState<TabKey>(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    return tab && ['dashboard','tasks','projects','day'].includes(tab) ? tab as TabKey : 'dashboard';
+  });
+  useEffect(() => {
+    const onNav=()=>{const tab=new URLSearchParams(window.location.search).get('tab');if(tab&&['dashboard','tasks','projects','day'].includes(tab))setActiveTab(tab as TabKey);};
+    window.addEventListener('popstate',onNav);window.addEventListener('pageshow',onNav);
+    return()=>{window.removeEventListener('popstate',onNav);window.removeEventListener('pageshow',onNav);};
+  },[]);
   const [syncing, setSyncing] = useState(false);
   const [syncError,setSyncError]=useState('');
 
