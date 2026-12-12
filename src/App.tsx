@@ -5,8 +5,15 @@ import { supabase } from './lib/supabase';
 import { ensureLocalSeedData, fullSync, subscribeTimerRealtime, refreshTimerState } from './lib/sync';
 import { AuthGate } from './components/AuthGate';
 import { DashboardModule } from './modules/DashboardModule';
-import type { TabKey } from './types/models';
+import { APP_TABS, type TabKey } from './types/models';
 import type { ShellProps } from './types/shell';
+
+const NotificationModule = lazy(() => import('./modules/NotificationModule').then(m => ({default:m.NotificationModule})));
+const RewardsGallery = lazy(() => import('./modules/RewardsGallery'));
+
+function tabFromUrl(): TabKey {
+  return APP_TABS.find(tab => tab.key === new URLSearchParams(window.location.search).get('tab'))?.key ?? 'dashboard';
+}
 
 const TasksModule = lazy(() => import('./modules/TasksModule').then(module => ({ default: module.TasksModule })));
 const ProjectsModule = lazy(() => import('./modules/ProjectsModule').then(module => ({ default: module.ProjectsModule })));
@@ -26,12 +33,9 @@ export const App: React.FC = () => {
   const [sessionReady, setSessionReady] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [localOnly, setLocalOnly] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabKey>(() => {
-    const tab = new URLSearchParams(window.location.search).get('tab');
-    return tab && ['dashboard','tasks','projects','day'].includes(tab) ? tab as TabKey : 'dashboard';
-  });
+  const [activeTab, setActiveTab] = useState<TabKey>(tabFromUrl);
   useEffect(() => {
-    const onNav=()=>{const tab=new URLSearchParams(window.location.search).get('tab');if(tab&&['dashboard','tasks','projects','day'].includes(tab))setActiveTab(tab as TabKey);};
+    const onNav=()=>setActiveTab(tabFromUrl());
     window.addEventListener('popstate',onNav);window.addEventListener('pageshow',onNav);
     return()=>{window.removeEventListener('popstate',onNav);window.removeEventListener('pageshow',onNav);};
   },[]);
@@ -102,7 +106,13 @@ export const App: React.FC = () => {
   const shell: ShellProps = {
     activeTab,
     localOnly,
-    onSelectTab: setActiveTab,
+    onSelectTab: (tab) => {
+      setActiveTab(tab);
+      const url = new URL(window.location.href);
+      if (tab === 'dashboard') url.searchParams.delete('tab');
+      else url.searchParams.set('tab', tab);
+      if (url.href !== window.location.href) window.history.pushState(null, '', url);
+    },
     syncing,
     onManualSync: ()=>void runSync(true),
     syncError,
@@ -111,6 +121,10 @@ export const App: React.FC = () => {
 
   function renderModule() {
     switch (activeTab) {
+      case 'notifications':
+        return <NotificationModule shell={shell} />;
+      case 'rewards':
+        return <RewardsGallery shell={shell} />;
       case 'tasks':
         return <TasksModule shell={shell} />;
       case 'projects':

@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus } from 'lucide-react';
 import { SearchSelect } from '../components/SearchSelect';
-import { DailyHabit, AbstinenceStreak } from '../types/models';
+import type { DailyHabit, AbstinenceStreak, DailyHabitLog } from '../types/models';
 import { setHabitCompletion } from '../lib/habitEffects';
 import { IntakeTracker } from './IntakeTracker';
 import { Layout } from '../components/Layout';
@@ -19,8 +19,9 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
   const [streakDraft,setStreakDraft]=useState<{original:AbstinenceStreak|null;kind:'abstinence'|'countdown';title:string;start:string;end:string;xp:string;sapphires:string}|null>(null);
   const [showArchived,setShowArchived]=useState(false);
   const [bioForm,setBioForm]=useState({start:'',end:'',nightmares:'',steps:'',weight:'',min:'',max:'',avg:''});
-  const changing=useRef(false);
-  const [changingHabit,setChangingHabit]=useState(false);
+  const pendingCells=useRef(new Set<string>());
+  const [optimistic,setOptimistic]=useState<Record<string,{status:'done'|'skipped';revision?:number}>>({});
+  const [habitMessage,setHabitMessage]=useState('');
   const consumables=useLiveQuery(()=>db.inventory_items.filter(i=>!i.is_deleted&&i.is_consumable).toArray(),[],[]);
   const allHabits=useLiveQuery(()=>db.daily_habits.filter(h=>!h.is_deleted).toArray(),[],[]);
   const orderedHabits=[...allHabits].sort((a,b)=>(a.sort_order??Number.MAX_SAFE_INTEGER)-(b.sort_order??Number.MAX_SAFE_INTEGER)||a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id));
@@ -29,7 +30,23 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
   const allLogs=useLiveQuery(()=>db.daily_habit_logs.filter(l=>!l.is_deleted).toArray(),[],[]);
   const spheres=useLiveQuery(()=>db.sphere_of_life.filter(x=>!x.is_deleted).sortBy('sort_order'),[],[]);
   const projects=useLiveQuery(()=>db.projects.filter(x=>!x.is_deleted).toArray(),[],[]);
-  const logs = useLiveQuery(() => db.daily_habit_logs.filter((l) => !l.is_deleted && l.log_date.startsWith(monthCursor)).toArray(), [monthCursor], []);
+  const logKey=(habitId:string,date:string)=>habitId+':'+date;
+  const logsByCell=useMemo(()=>{
+    const result=new Map<string,DailyHabitLog>();
+    for(const row of allLogs){
+      const key=logKey(row.habit_id,row.log_date);
+      if(!result.has(key)||(result.get(key)?.effect_revision??0)<(row.effect_revision??0))result.set(key,row);
+    }
+    return result;
+  },[allLogs]);
+  useEffect(()=>{
+    if(!Object.entries(optimistic).some(([key,v])=>v.revision!==undefined&&(logsByCell.get(key)?.effect_revision??-1)>=v.revision))return;
+    setOptimistic(prev=>Object.fromEntries(Object.entries(prev).filter(([key,v])=>v.revision===undefined||(logsByCell.get(key)?.effect_revision??-1)<v.revision)));
+  },[logsByCell,optimistic]);
+  const doneAt=(habitId:string,date:string)=>{
+    const key=logKey(habitId,date);
+    return (optimistic[key]?.status??logsByCell.get(key)?.status)==='done';
+  };
   const streaks = useLiveQuery(() => db.abstinence_streaks.filter((s) => !s.is_deleted && !s.is_archived).toArray(), [], []);
   const bio = useLiveQuery(() => db.daily_biometrics.where('log_date').equals(selectedDate).first(), [selectedDate]);
 
@@ -47,14 +64,28 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
   }
 
   async function toggleCell(habitId:string,dateStr:string){
-    if(changing.current)return;
-    changing.current=true;setChangingHabit(true);
+    const key=logKey(habitId,dateStr);
+    if(pendingCells.current.has(key))return;
+    const status=doneAt(habitId,dateStr)?'skipped':'done';
+    const prior=optimistic[key];
+    const expected=prior?.revision??logsByCell.get(key)?.effect_revision??0;
+    pendingCells.current.add(key);
+    setHabitMessage('');
+    setOptimistic(prev=>({...prev,[key]:{status}}));
     try{
-      const ex=allLogs.find(l=>l.habit_id===habitId&&l.log_date===dateStr);
-      const warning=await setHabitCompletion(habitId,dateStr,ex?.status==='done'?'skipped':'done',ex?.effect_revision??0,!!shell.localOnly);
-      if(warning)alert(warning);
-    }catch(e){alert(e instanceof Error?e.message:String(e));}
-    finally{changing.current=false;setChangingHabit(false);}
+      const {row,reconcile}=await setHabitCompletion(habitId,dateStr,status,expected,!!shell.localOnly);
+      setOptimistic(prev=>({...prev,[key]:{status:row.status==='done'?'done':'skipped',revision:row.effect_revision??0}}));
+      if(reconcile)void reconcile.catch(e=>{
+        console.warn(e);
+        setHabitMessage('Отметка сохранена. Не удалось обновить награды и остатки; повторите синхронизацию.');
+      });
+    }catch(e){
+      setOptimistic(prev=>{
+        if(prior)return {...prev,[key]:prior};
+        const next={...prev};delete next[key];return next;
+      });
+      setHabitMessage(e instanceof Error?e.message:String(e));
+    }finally{pendingCells.current.delete(key);}
   }
 
   function addHabit(h?:DailyHabit){setHabitDraft({original:h||null,name:h?.name||'',active:h?.is_active??true,xp:String(h?.reward_xp??0),sapphires:String(h?.reward_sapphires??0),sphere:h?.sphere_id||'',project:h?.project_id||'',consumable:h?.consumable_id||'',amount:String(h?.consumable_quantity||'')});}
@@ -104,6 +135,10 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
             <button className="btn-secondary text-xs" onClick={() => shiftMonth(1)}>След. месяц →</button>
           </div>
 
+          {habitMessage&&<div role="alert" className="border border-amber-500 rounded px-3 py-2 text-xs flex items-center justify-between gap-2">
+            <span>{habitMessage}</span>
+            <button type="button" className="btn-ghost" aria-label="Закрыть сообщение" onClick={()=>setHabitMessage('')}>×</button>
+          </div>}
           <div className="card overflow-x-auto p-2">
             <table className="lm-habit-matrix text-[11px] border-collapse w-full">
               <thead>
@@ -115,21 +150,23 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
               </thead>
               <tbody>
                 {habits.map((h) => {
-                  const doneCount = dayList.filter((d) => logs.some((l) => l.habit_id === h.id && l.log_date === d && l.status === 'done')).length;
+                  const doneCount = dayList.filter((d) => doneAt(h.id,d)).length;
                   const pct = Math.round((doneCount / daysInMonth) * 100);
                   return (
                     <tr key={h.id} className="border-b border-border">
                       <td className="p-1 font-medium sticky left-0 bg-white"><div className="flex items-center gap-1"><div className="flex items-center gap-1"><button type="button" title="Выше" aria-label="Переместить выше" disabled={habits[0]?.id===h.id} onClick={()=>moveHabit(h.id,-1)}>↑</button><button type="button" title="Ниже" aria-label="Переместить ниже" disabled={habits[habits.length-1]?.id===h.id} onClick={()=>moveHabit(h.id,1)}>↓</button></div><button type="button" className="text-left hover:underline" onClick={()=>addHabit(h)}>{h.name}{!h.is_active?" (архив)":""}</button></div></td>
                       {dayList.map((d) => {
-                        const isDone = logs.some((l) => l.habit_id === h.id && l.log_date === d && l.status === 'done');
+                        const isDone = doneAt(h.id,d);
+                        const pending=optimistic[logKey(h.id,d)]?.revision===undefined&&Boolean(optimistic[logKey(h.id,d)]);
                         return (
                           <td key={d} className="p-0.5 text-center">
                             <button
                               type="button"
-                              disabled={changingHabit}
+                              disabled={pending} aria-busy={pending}
                               aria-pressed={isDone} aria-label={`${h.name}: ${d}`}
+                              title={pending?'Сохраняется…':undefined}
                               onClick={() => toggleCell(h.id, d)}
-                              className={`w-5 h-5 block mx-auto rounded-[4px] ${isDone ? 'bg-black' : 'bg-gray-300 hover:bg-gray-400'}`}
+                              className={`w-5 h-5 block mx-auto rounded-[4px] ${isDone ? 'bg-black' : 'bg-gray-300 hover:bg-gray-400'} ${pending?'ring-1 ring-sky-400 ring-offset-1':''}`}
                             >
                               
                             </button>
@@ -144,7 +181,7 @@ export const DayTrackerModule: React.FC<{ shell: ShellProps }> = ({ shell }) => 
                   <tr className="bg-surface-muted font-mono">
                     <td className="p-1 font-semibold sticky left-0 bg-surface-muted">% за день</td>
                     {dayList.map((d) => {
-                      const cnt = habits.filter((h) => logs.some((l) => l.habit_id === h.id && l.log_date === d && l.status === 'done')).length;
+                      const cnt = habits.filter((h) => doneAt(h.id,d)).length;
                       return <td key={d} className="p-1 text-center">{Math.round((cnt / habits.length) * 100)}</td>;
                     })}
                     <td />

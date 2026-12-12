@@ -11,6 +11,8 @@ import type {
   AbstinenceStreak,
   Account,
   Transaction,
+  ExpenseCategory,
+  MonthlyBudget,
   Receipt,
   ReceiptItem,
   SalaryLog,
@@ -42,6 +44,8 @@ export class LifeManagerDB extends Dexie {
   abstinence_streaks!: Table<AbstinenceStreak, string>;
   accounts!: Table<Account, string>;
   transactions!: Table<Transaction, string>;
+  expense_categories!: Table<ExpenseCategory, string>;
+  monthly_budgets!: Table<MonthlyBudget, string>;
   receipts!: Table<Receipt, string>;
   receipt_items!: Table<ReceiptItem, string>;
   salary_logs!: Table<SalaryLog, string>;
@@ -90,6 +94,10 @@ export class LifeManagerDB extends Dexie {
       sync_queue: '++id, table_name, record_id, created_at',
     });
     this.version(2).stores({inventory_categories:'id, name, updated_at, is_deleted',intake_directory:'id, category, updated_at, is_deleted',daily_intake_logs:'id, intake_id, logged_at, updated_at, is_deleted'});
+    this.version(3).stores({
+      expense_categories:'id, name, updated_at, is_deleted',
+      monthly_budgets:'id, period_month, updated_at, is_deleted',
+    });
   }
 }
 
@@ -106,7 +114,9 @@ export const SYNCABLE_TABLES = [
   'daily_habit_logs',
   'abstinence_streaks',
   'accounts',
+  'expense_categories',
   'transactions',
+  'monthly_budgets',
   'receipts',
   'receipt_items',
   'salary_logs',
