@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Bell, X, Plus, Trash2, Send, Smartphone, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, Send, Smartphone, RefreshCw } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import type { TabKey } from '../types/models';
 
@@ -26,8 +26,8 @@ async function check<T>(query:PromiseLike<{data:T|null;error:{message:string}|nu
   const {data,error}=await query;if(error)throw Error(error.message);return data as T;
 }
 
-export const NotificationCenter:React.FC<{onSelectTab:(tab:TabKey)=>void}> = ({onSelectTab})=>{
-  const [open,setOpen]=useState(false),[screen,setScreen]=useState<'inbox'|'reminders'|'devices'|'settings'>('inbox');
+export const NotificationCenter:React.FC<{onSelectTab:(tab:TabKey)=>void;localOnly?:boolean}> = ({onSelectTab,localOnly})=>{
+  const [screen,setScreen]=useState<'inbox'|'reminders'|'devices'|'settings'>('inbox');
   const [filter,setFilter]=useState<'all'|'unread'|'archive'>('all');
   const [inbox,setInbox]=useState<Inbox[]>([]),[reminders,setReminders]=useState<Reminder[]>([]),[devices,setDevices]=useState<Device[]>([]);
   const [links,setLinks]=useState<Linked[]>([]);
@@ -36,9 +36,10 @@ export const NotificationCenter:React.FC<{onSelectTab:(tab:TabKey)=>void}> = ({o
   const [quietFrom,setQuietFrom]=useState(''),[quietTo,setQuietTo]=useState(''),[hideContent,setHideContent]=useState(false);
   const [deviceName,setDeviceName]=useState('');
   const pushKey=((import.meta as unknown as {env:Record<string,string|undefined>}).env.VITE_VAPID_PUBLIC_KEY)||'';
-  const unread=inbox.filter(n=>!n.read_at&&!n.archived_at).length;
+  const available=Boolean(supabase&&!localOnly);
+  const filteredInbox=inbox.filter(n=>filter==='archive'?Boolean(n.archived_at):!n.archived_at&&(filter!=='unread'||!n.read_at));
   const refresh=useCallback(async()=>{
-    if(!supabase)return;
+    if(!supabase||localOnly)return;
     try {
       const [n,r,d,p]=await Promise.all([
         check<Inbox[]>(supabase.from('notifications').select('id,title,body,created_at,read_at,archived_at,source_type,source_id').order('created_at',{ascending:false}).limit(200)),
@@ -49,9 +50,9 @@ export const NotificationCenter:React.FC<{onSelectTab:(tab:TabKey)=>void}> = ({o
       setInbox(n||[]);setReminders(r||[]);setDevices(d||[]);setQuietFrom(p?.quiet_from?.slice(0,5)||'');setQuietTo(p?.quiet_to?.slice(0,5)||'');setHideContent(Boolean(p?.hide_push_content));
       setError('');
     }catch(e){setError(String(e));}
-  },[]);
+  },[localOnly]);
   useEffect(()=>{void refresh();const t=window.setInterval(()=>{if(document.visibilityState==='visible')void refresh();},30000);return()=>window.clearInterval(t);},[refresh]);
-  useEffect(()=>{if(!open||!supabase)return;void (async()=>{
+  useEffect(()=>{if(!editing||!supabase||localOnly)return;void (async()=>{
     const [tasks,projects,milestones,habits,streaks]=await Promise.all([
       supabase.from('task').select('id,title').eq('is_deleted',false).limit(300),
       supabase.from('projects').select('id,name').eq('is_deleted',false).limit(300),
@@ -64,10 +65,10 @@ export const NotificationCenter:React.FC<{onSelectTab:(tab:TabKey)=>void}> = ({o
       ...(milestones.data||[]).map(v=>({id:v.id,label:v.title,type:'project_milestones'})),
       ...(habits.data||[]).map(v=>({id:v.id,label:v.name,type:'daily_habits'})),
       ...(streaks.data||[]).map(v=>({id:v.id,label:v.title,type:'abstinence_streaks'}))]);
-  })().catch(e=>setError(String(e)));},[open]);
+  })().catch(e=>setError(String(e)));},[editing,localOnly]);
   const action=async(fn:()=>Promise<unknown>)=>{setBusy(true);setError('');setMessage('');try{await fn();await refresh();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
   const modifyInbox=(id:string,patch:Record<string,string|null>)=>action(async()=>{if(!supabase)return;await check(supabase.from('notifications').update(patch).eq('id',id).select('id').single());});
-  const navigate=(n:Inbox)=>{if(!n.read_at)void modifyInbox(n.id,{read_at:new Date().toISOString()});const tab=n.source_type==='task'?'tasks':n.source_type==='projects'||n.source_type==='project_milestones'?'projects':n.source_type==='daily_habits'||n.source_type==='abstinence_streaks'?'day':null;if(tab){onSelectTab(tab);setOpen(false);}};
+  const navigate=(n:Inbox)=>{if(!n.read_at)void modifyInbox(n.id,{read_at:new Date().toISOString()});const tab=n.source_type==='task'?'tasks':n.source_type==='projects'||n.source_type==='project_milestones'?'projects':n.source_type==='daily_habits'||n.source_type==='abstinence_streaks'?'day':null;if(tab)onSelectTab(tab);};
   const saveReminder=()=>action(async()=>{
     if(!supabase)return;
     if(!draft.title.trim())throw Error('Укажите название');
@@ -95,7 +96,7 @@ export const NotificationCenter:React.FC<{onSelectTab:(tab:TabKey)=>void}> = ({o
       next_fire_at:toLocal(r.next_fire_at),timezone:r.timezone,local_time:r.local_time.slice(0,5),
       week_days:r.week_days,month_day:r.month_day||1,priority:r.priority,channel:r.channel,
       source_type:r.source_type||'',source_id:r.source_id||'',relative_minutes:r.relative_minutes}:initial());
-    setEditing(true);setScreen('reminders');setOpen(true);
+    setEditing(true);setScreen('reminders');
   };
   const subscribe=()=>action(async()=>{
     if(!supabase)throw Error('Нужен вход через Supabase');
@@ -127,28 +128,27 @@ export const NotificationCenter:React.FC<{onSelectTab:(tab:TabKey)=>void}> = ({o
       timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'Europe/Moscow'}).select('user_id').single());
     setMessage('Настройки сохранены');
   });
-  return <div className="relative">
-    <button type="button" className="btn-ghost relative" title="Уведомления" aria-label={'Уведомления'+(unread?', непрочитано: '+unread:'')} onClick={()=>{setOpen(v=>!v);void refresh();}}><Bell size={19}/>{unread>0&&<span className="absolute -top-1 -right-1 bg-ink text-white rounded-full text-[10px] px-1">{unread>99?'99+':unread}</span>}</button>
-    {open&&<div className="lm-notifications-panel" role="dialog" aria-label="Центр уведомлений">
-      <div className="flex justify-between items-center gap-2"><h2 className="font-semibold">Уведомления</h2><button type="button" className="btn-ghost" aria-label="Закрыть" onClick={()=>setOpen(false)}><X size={18}/></button></div>
-      <div className="flex flex-wrap gap-1 my-3">{([['inbox','Входящие'],['reminders','Напоминания'],['devices','Устройства'],['settings','Настройки']] as const).map(([key,label])=><button type="button" key={key} className={screen===key?'btn-primary':'btn-secondary'} onClick={()=>{setScreen(key);setEditing(false);}}>{label}</button>)}</div>
+  return <section className="lm-notifications-page">
+    <h1>Уведомления</h1>
+    <nav className="lm-notifications-nav" aria-label="Разделы уведомлений">{([['inbox','Входящие'],['reminders','Напоминания'],['devices','Устройства'],['settings','Настройки']] as const).map(([key,label])=><button type="button" key={key} aria-pressed={screen===key} className={screen===key?'btn-primary':'btn-secondary'} onClick={()=>{setScreen(key);setEditing(false);setError('');setMessage('');}}>{label}</button>)}</nav>
+    <div className="card lm-notifications-content">
       {error&&<p role="alert" className="text-red-700 text-xs mb-2">{error}</p>}
       {message&&<p role="status" className="text-xs mb-2">{message}</p>}
-      {!supabase&&<p>Для уведомлений требуется вход через Supabase.</p>}
-      {supabase&&screen==='inbox'&&<div>
-        <div className="flex gap-1 mb-2">{(['all','unread','archive'] as const).map(k=><button type="button" key={k} className={filter===k?'btn-primary':'btn-secondary'} onClick={()=>setFilter(k)}>{k==='all'?'Все':k==='unread'?'Непрочитанные':'Архив'}</button>)}<button type="button" className="btn-ghost ml-auto" title="Обновить" onClick={()=>void refresh()}><RefreshCw size={16}/></button></div>
-        {inbox.filter(n=>filter==='archive'?Boolean(n.archived_at):!n.archived_at&&(filter!=='unread'||!n.read_at)).map(n=><div key={n.id} className="lm-notification-item">
+      {!available&&<p>Для уведомлений требуется вход через Supabase.</p>}
+      {available&&screen==='inbox'&&<div>
+        <div className="lm-notifications-toolbar">{(['all','unread','archive'] as const).map(k=><button type="button" key={k} className={filter===k?'btn-primary':'btn-secondary'} onClick={()=>setFilter(k)}>{k==='all'?'Все':k==='unread'?'Непрочитанные':'Архив'}</button>)}<button type="button" className="btn-ghost ml-auto" title="Обновить" onClick={()=>void refresh()}><RefreshCw size={16}/></button></div>
+        {filteredInbox.map(n=><div key={n.id} className="lm-notification-item">
           <button type="button" className="flex-1 text-left min-w-0" onClick={()=>navigate(n)}><strong>{!n.read_at?'● ':''}{n.title}</strong><p className="text-xs whitespace-pre-wrap break-words">{n.body}</p><small className="text-ink-muted">{new Date(n.created_at).toLocaleString('ru-RU')}</small></button>
           <div className="flex flex-col gap-1">{!n.read_at&&<button type="button" className="btn-ghost" title="Прочитано" onClick={()=>void modifyInbox(n.id,{read_at:new Date().toISOString()})}>✓</button>}<button type="button" className="btn-ghost" title={n.archived_at?'Из архива':'В архив'} onClick={()=>void modifyInbox(n.id,{archived_at:n.archived_at?null:new Date().toISOString()})}>▣</button></div>
-        </div>)}{inbox.length===0&&<p className="text-sm text-ink-muted">Уведомлений пока нет.</p>}
+        </div>)}{filteredInbox.length===0&&<p className="text-sm text-ink-muted">В этом списке пока нет уведомлений.</p>}
       </div>}
-      {supabase&&screen==='reminders'&&<div className="space-y-3">
+      {available&&screen==='reminders'&&<div className="space-y-3">
         {!editing?<><button type="button" className="btn-primary" onClick={()=>startEdit()}><Plus size={15}/> Напоминание</button>
           {reminders.map(r=><div className="lm-notification-item" key={r.id}><button type="button" className="text-left flex-1 min-w-0" onClick={()=>startEdit(r)}><strong>{r.title}</strong><p className="text-xs">{r.next_fire_at?new Date(r.next_fire_at).toLocaleString('ru-RU'):'Без даты'} · {r.repeat_kind==='once'?'Разовое':r.repeat_kind}</p></button><input aria-label="Включено" title="Включить/отключить" type="checkbox" checked={r.enabled} onChange={e=>void action(async()=>{if(!supabase)return;await check(supabase.from('notification_reminders').update({enabled:e.target.checked}).eq('id',r.id).select('id').single());})}/><button className="btn-ghost" type="button" title="Удалить" onClick={()=>removeReminder(r)}><Trash2 size={16}/></button></div>)}
-        </>:<form className="space-y-3" onSubmit={e=>{e.preventDefault();void saveReminder();}}>
-          <h3>{draft.id?'Редактировать':'Новое напоминание'}</h3>
+        </>:<form className="lm-notifications-form" onSubmit={e=>{e.preventDefault();void saveReminder();}}>
+          <h2 className="font-semibold">{draft.id?'Редактировать напоминание':'Новое напоминание'}</h2>
           <label className="block text-xs">Название<input className="input mt-1" required maxLength={200} value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
-          <label className="block text-xs">Описание<textarea className="input mt-1" rows={2} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/></label>
+          <label className="block text-xs lm-notifications-wide">Описание<textarea className="input mt-1" rows={2} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/></label>
           <label className="block text-xs">Связать с объектом<select className="input mt-1" value={draft.source_type&&draft.source_id?draft.source_type+':'+draft.source_id:''} onChange={e=>{const [type,id]=e.target.value.split(':');setDraft({...draft,source_type:type||'',source_id:id||'',repeat_kind:'once'});}}><option value="">Независимое напоминание</option>{links.map(l=><option key={l.type+':'+l.id} value={l.type+':'+l.id}>{l.type}: {l.label}</option>)}</select></label>
           {draft.source_id?<label className="block text-xs">Смещение относительно даты объекта, минут<input type="number" className="input mt-1" min="-525600" max="525600" value={draft.relative_minutes} onChange={e=>setDraft({...draft,relative_minutes:Number(e.target.value)})}/><small>Отрицательное число — раньше даты. Для объекта без даты доставка не планируется.</small></label>:
           <><label className="block text-xs">Первое срабатывание<input className="input mt-1" required type="datetime-local" value={draft.next_fire_at} onChange={e=>setDraft({...draft,next_fire_at:e.target.value})}/></label>
@@ -157,16 +157,16 @@ export const NotificationCenter:React.FC<{onSelectTab:(tab:TabKey)=>void}> = ({o
           {draft.repeat_kind==='monthly'&&<label className="block text-xs">Число месяца<input className="input mt-1" type="number" min="1" max="31" value={draft.month_day} onChange={e=>setDraft({...draft,month_day:Number(e.target.value)})}/></label>}</>}
           <label className="block text-xs">Часовой пояс<input className="input mt-1" value={draft.timezone} onChange={e=>setDraft({...draft,timezone:e.target.value})}/></label>
           <div className="grid grid-cols-2 gap-2"><label className="text-xs">Приоритет<select className="input mt-1" value={draft.priority} onChange={e=>setDraft({...draft,priority:e.target.value as Reminder['priority']})}><option value="low">Низкий</option><option value="normal">Обычный</option><option value="high">Высокий</option></select></label><label className="text-xs">Канал<select className="input mt-1" value={draft.channel} onChange={e=>setDraft({...draft,channel:e.target.value as Reminder['channel']})}><option value="both">Push + центр</option><option value="push">Push + запись в журнал</option><option value="in_app">Только центр</option></select></label></div>
-          <div className="flex gap-2"><button type="button" className="btn-secondary" onClick={()=>setEditing(false)}>Отмена</button><button className="btn-primary" disabled={busy}>Сохранить</button></div>
+          <div className="lm-notifications-wide flex flex-wrap gap-2"><button className="btn-primary" disabled={busy}>Сохранить</button><button type="button" className="btn-secondary" onClick={()=>setEditing(false)}>Отмена</button></div>
         </form>}
       </div>}
-      {supabase&&screen==='devices'&&<div className="space-y-3"><p className="text-xs text-ink-muted">На iPhone: iOS 16.4+, Safari → «На экран Домой» → открыть установленное приложение. Разрешение запрашивается только по нажатию.</p>
+      {available&&screen==='devices'&&<div className="space-y-3"><p className="text-xs text-ink-muted">На iPhone: iOS 16.4+, Safari → «На экран Домой» → открыть установленное приложение. Разрешение запрашивается только по нажатию.</p>
         <label className="block text-xs">Название устройства<input className="input mt-1" placeholder="iPhone / ПК" value={deviceName} onChange={e=>setDeviceName(e.target.value)}/></label>
         <button type="button" className="btn-primary" disabled={busy} onClick={()=>void subscribe()}><Smartphone size={16}/> Подключить это устройство</button>
         {!pushKey&&<p className="text-xs text-red-700">VAPID public key отсутствует в сборке.</p>}
         {devices.map(d=><div className="lm-notification-item" key={d.id}><div className="flex-1 min-w-0"><strong>{d.device_name}</strong><p className="text-xs">{d.enabled?'Включено':'Отключено'}</p></div><button type="button" className="btn-secondary" disabled={busy||!d.enabled} onClick={()=>void testDevice(d)}><Send size={14}/> Тест</button><button type="button" className="btn-ghost" onClick={()=>void updateDevice(d,!d.enabled)}>{d.enabled?'Откл.':'Вкл.'}</button></div>)}
       </div>}
-      {supabase&&screen==='settings'&&<div className="space-y-3"><p className="text-xs">Тихие часы откладывают push до окончания интервала (проверка каждые 15 минут). Внутренние уведомления остаются в журнале.</p><div className="grid grid-cols-2 gap-2"><label className="text-xs">С<input type="time" className="input mt-1" value={quietFrom} onChange={e=>setQuietFrom(e.target.value)}/></label><label className="text-xs">До<input type="time" className="input mt-1" value={quietTo} onChange={e=>setQuietTo(e.target.value)}/></label></div><label className="flex gap-2 text-xs"><input type="checkbox" checked={hideContent} onChange={e=>setHideContent(e.target.checked)}/> Скрывать текст push на экране блокировки</label><button type="button" className="btn-primary" disabled={busy} onClick={()=>void savePreferences()}>Сохранить</button></div>}
-    </div>}
-  </div>;
+      {available&&screen==='settings'&&<div className="space-y-3"><p className="text-xs">Тихие часы откладывают push до окончания интервала (проверка каждые 15 минут). Внутренние уведомления остаются в журнале.</p><div className="grid grid-cols-2 gap-2"><label className="text-xs">С<input type="time" className="input mt-1" value={quietFrom} onChange={e=>setQuietFrom(e.target.value)}/></label><label className="text-xs">До<input type="time" className="input mt-1" value={quietTo} onChange={e=>setQuietTo(e.target.value)}/></label></div><label className="flex gap-2 text-xs"><input type="checkbox" checked={hideContent} onChange={e=>setHideContent(e.target.checked)}/> Скрывать текст push на экране блокировки</label><button type="button" className="btn-primary" disabled={busy} onClick={()=>void savePreferences()}>Сохранить</button></div>}
+    </div>
+  </section>;
 };

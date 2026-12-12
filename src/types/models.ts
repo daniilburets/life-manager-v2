@@ -16,7 +16,17 @@ export interface SphereOfLife extends BaseEntity {
 export type ProjectEntityKind = 'project' | 'microsphere';
 export type ProjectStatus = 'idea' | 'active' | 'on_hold' | 'completed' | 'cancelled' | 'archived';
 
+export interface ProjectReward {
+  title: string;
+  image_url: string | null;
+  xp: number;
+  sapphires: number;
+  earned_at: string;
+  legacy?: boolean;
+}
+
 export interface Project extends BaseEntity {
+  earned_reward?: ProjectReward | null;
   ideal_result?: string | null;
   smart_description?: string | null;
   project_comments?: string | null;
@@ -159,7 +169,7 @@ export interface Account extends BaseEntity {
 export interface Transaction extends BaseEntity {
   occurred_at: string;
   title: string;
-  tx_type: 'income' | 'expense' | 'transfer' | 'currency_exchange';
+  tx_type: 'income' | 'expense' | 'transfer' | 'currency_exchange' | 'adjustment';
   amount: number;
   currency: string;
   target_amount?: number | null;
@@ -170,6 +180,15 @@ export interface Transaction extends BaseEntity {
   project_id?: string | null;
   receipt_id?: string | null;
   comment?: string | null;
+}
+
+export interface ExpenseCategory extends BaseEntity { name: string; }
+
+export interface MonthlyBudget extends BaseEntity {
+  period_month: string;
+  currency: string;
+  items: Array<{id:string; label:string; kind:'income'|'expense'; amount:string; category?:string|null}>;
+  notes?:string|null;
 }
 
 export interface Receipt extends BaseEntity {
@@ -188,6 +207,8 @@ export interface ReceiptItem extends BaseEntity {
   quantity: number;
   unit: string;
   unit_price: number;
+  stock_quantity?: number | null;
+  stock_unit?: string | null;
   category?: string | null;
   target_module: 'none' | 'food_stock' | 'consumable' | 'inventory' | 'wishlist';
   product_id?: string | null;
@@ -197,6 +218,21 @@ export interface ReceiptItem extends BaseEntity {
 }
 
 export interface SalaryLog extends BaseEntity {
+  calculation_date?: string | null;
+  semiannual_bonus?: number | null;
+  annual_bonus?: number | null;
+  fezp_bonus?: number | null;
+  payroll_gross?: number | null;
+  salary_paid?: number | null;
+  vacation_paid?: number | null;
+  itbm_cash?: number | null;
+  main_income?: number | null;
+  bonus_income?: number | null;
+  total_days?: number | null;
+  total_hours?: number | null;
+  worked_days?: number | null;
+  worked_hours?: number | null;
+  leave_days?: number | null;
   period_month: string;
   base_salary: number;
   ndfl_tax: number;
@@ -205,6 +241,7 @@ export interface SalaryLog extends BaseEntity {
   vacation_pay: number;
   other_adjustments: number;
   net_total: number;
+  net_total_is_calculated?: boolean | null;
   note?: string | null;
 }
 
@@ -271,6 +308,7 @@ export interface StorageLocation extends BaseEntity {
 }
 
 export interface InventoryItem extends BaseEntity {
+  icon?: string | null;
   expiration_date?:string|null;
   name: string;
   quantity: number;
@@ -388,6 +426,8 @@ export const MOOD_LEVELS = [
 
 export type TabKey =
   | 'dashboard'
+  | 'notifications'
+  | 'rewards'
   | 'tasks'
   | 'time'
   | 'day'
@@ -407,6 +447,8 @@ export type TabKey =
 
 export const APP_TABS: { key: TabKey; label: string; group: string }[] = [
   { key: 'dashboard', label: 'Главная (Дашборд)', group: 'Ядро' },
+  { key: 'notifications', label: 'Уведомления', group: 'Ядро' },
+  { key: 'rewards', label: 'Витрина наград', group: 'Ядро' },
   { key: 'tasks', label: 'Задачи', group: 'Деятельность' },
   { key: 'time', label: 'Трекинг времени', group: 'Деятельность' },
   { key: 'projects', label: 'Проекты', group: 'Деятельность' },

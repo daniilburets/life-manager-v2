@@ -3,9 +3,11 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Award, Flame, Edit2, Gift, Trash2 } from 'lucide-react';
 import { SearchSelect } from '../components/SearchSelect';
 import { Layout } from '../components/Layout';
-import { db, upsertLocal, adjustGameMetric, softDeleteLocal } from '../lib/db';
+import { RewardImage } from '../components/RewardImage';
+import { db, upsertLocal, softDeleteLocal } from '../lib/db';
 import { Project, ProjectMilestone, ProjectEntityKind, ProjectStatus, Task, TaskPriority, TaskStatus, PRIORITIES, TASK_STATUSES, todayISO } from '../types/models';
 import type { ShellProps } from '../types/shell';
+import { saveProject } from '../lib/projectRewards';
 
 export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKind }> = ({ shell, kind }) => {
   const isProject = kind === 'project';
@@ -22,6 +24,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
   const [taskDraft, setTaskDraft] = useState<{ original: Task | null; milestone_id: string; title: string; priority: TaskPriority; status: TaskStatus; planned_date: string; deadline_date: string; start_time: string; end_time: string } | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [completionError, setCompletionError] = useState('');
   const [congrats, setCongrats] = useState<Project | null>(null);
   const [form, setForm] = useState({
     ideal_result: '', smart_description: '', project_comments: '',
@@ -74,9 +77,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
     if(!reward || saving) return;
     setSaving(true);
     try {
-      const current=await db.projects.get(reward.project.id);
-      if(!current || current.is_deleted) throw new Error('Проект не найден');
-      await upsertLocal('projects',{...current,virtual_reward_title:reward.title.trim()||null,virtual_reward_image_url:reward.url.trim()||null});
+      await saveProject(reward.project.id,{virtual_reward_title:reward.title.trim()||null,virtual_reward_image_url:reward.url.trim()||null});
       setReward(null);
     } catch(e) { alert(e instanceof Error?e.message:'Ошибка сохранения'); } finally {setSaving(false);}
   }
@@ -148,10 +149,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
     setSaving(true);
     setError('');
     try {
-    const current = editing ? await db.projects.get(editing.id) : null;
-    if (editing && (!current || current.is_deleted)) throw new Error('Запись больше не существует');
-    await upsertLocal<Project>('projects', {
-      ...(current || {}),
+    const result = await saveProject(editing?.id, {
       ...(isProject?{ideal_result:form.ideal_result,smart_description:form.smart_description,project_comments:form.project_comments}:{}),
       name: form.name.trim(),
       entity_kind: kind,
@@ -161,21 +159,25 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
       deadline_date: isProject ? form.deadline_date || null : null,
       planned_budget_hours: isProject && form.planned_budget_hours ? Number(form.planned_budget_hours) : null,
       planned_budget_money: isProject && form.planned_budget_money ? Number(form.planned_budget_money) : null,
-      decay_threshold_days: current?.decay_threshold_days ?? 30,
+      decay_threshold_days: editing?.decay_threshold_days ?? 30,
       reward_xp: isProject ? Number(form.reward_xp || 0) : 0,
       reward_sapphires: isProject ? Number(form.reward_sapphires || 0) : 0,
       color_hex: form.color_hex,
     });
     setModalOpen(false);
+    if(result.awarded)setCongrats(result.project);
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось сохранить запись'); }
     finally { setSaving(false); }
   }
 
   async function completeProject(p: Project) {
-    await upsertLocal('projects', { ...p, status: 'completed' });
-    if (p.reward_xp) await adjustGameMetric('xp', p.reward_xp);
-    if (p.reward_sapphires) await adjustGameMetric('sapphires', p.reward_sapphires);
-    setCongrats(p);
+    if(saving)return;
+    setSaving(true);setCompletionError('');
+    try {
+      const result=await saveProject(p.id,{status:'completed'});
+      if(result.awarded)setCongrats(result.project);
+    } catch(e) { setCompletionError(e instanceof Error?e.message:'Не удалось завершить проект'); }
+    finally { setSaving(false); }
   }
 
   const sidebar = (
@@ -215,6 +217,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
 
   return (
     <Layout {...shell} sidebarContent={sidebar}>
+      {completionError&&<p role="alert" className="mb-3 text-red-700">{completionError}</p>}
       <h1 className="text-lg font-semibold mb-3">
         {isProject ? 'Трекер проектов (конечные цели)' : 'Трекер микросфер (постоянные подкатегории без дедлайна)'}
       </h1>
@@ -292,7 +295,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
                   <p>Награда: +{p.reward_xp} XP · +{p.reward_sapphires} 💎</p>
                 </div>
                 {p.status === 'active' && (
-                  <button className="btn-secondary w-full text-xs" onClick={() => completeProject(p)}>
+                  <button className="btn-secondary w-full text-xs" disabled={saving} onClick={() => void completeProject(p)}>
                     <Award className="w-3.5 h-3.5" /> Завершить проект и получить награду
                   </button>
                 )}
@@ -310,10 +313,18 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
           <form onSubmit={saveItem} className="space-y-3">
             <textarea rows={2} className="input lm-project-name resize-y" required placeholder="Название" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             <SearchSelect options={spheres} value={form.sphere_id} onChange={id=>setForm({...form,sphere_id:id})} placeholder="Выберите сферу"/>
+            {isProject && editing && (
+              <figure className="min-w-0 space-y-2">
+                <figcaption className="break-words text-xs text-ink-muted">
+                  Виртуальная награда: {editing.virtual_reward_title || (editing.virtual_reward_image_url ? editing.name : 'не назначена')}
+                </figcaption>
+                <RewardImage src={editing.virtual_reward_image_url} alt={editing.virtual_reward_title || 'Виртуальная награда'} className={editing.virtual_reward_image_url ? 'aspect-square w-full max-w-[320px]' : 'h-16 w-full'} />
+              </figure>
+            )}
             {isProject && (
               <>
                 <label className="block">Статус
-                  <select className="input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as ProjectStatus })}>
+                  <select className="input" aria-label="Статус проекта" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as ProjectStatus })}>
                     {([['idea','Идея'],['active','Активный'],['on_hold','На паузе'],['completed','Завершён'],['cancelled','Отменён'],['archived','В архиве']] as const).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </label>
@@ -344,7 +355,7 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
               <input aria-label="Палитра цвета" type="color" value={/^#[0-9a-fA-F]{6}$/.test(form.color_hex) ? form.color_hex : '#222222'} onChange={(e) => setForm({ ...form, color_hex: e.target.value })} />
               <input aria-label="HEX" className="input font-mono w-28" pattern="#[0-9a-fA-F]{6}" value={form.color_hex} onChange={(e) => setForm({ ...form, color_hex: e.target.value })} />
             </div>
-            {isProject&&editing&&<div className="flex items-center gap-2"><div className="w-16 h-16 border border-border bg-surface-muted flex items-center justify-center overflow-hidden">{editing.virtual_reward_image_url?<img src={editing.virtual_reward_image_url} className="w-full h-full object-cover" alt={editing.virtual_reward_title||"Награда"}/>:<Gift size={20}/>}</div><div><p className="text-ink-muted">Виртуальная награда</p><p>{editing.virtual_reward_title||"Не назначена"}</p></div></div>}
+
             <div className="flex justify-end gap-2">
               <button type="button" disabled={saving} className="btn-secondary" onClick={() => { setModalOpen(false); setTaskDraft(null); }}>Отмена</button>
               <button type="submit" disabled={saving || !!taskDraft} className="btn-primary">Сохранить</button>
@@ -390,14 +401,14 @@ export const ProjectsModule: React.FC<{ shell: ShellProps; kind: ProjectEntityKi
         </div>
       )}
 
-      {reward && <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"><form onSubmit={saveReward} className="card max-w-md w-full space-y-3"><h2 className="font-semibold">Виртуальная награда: {reward.project.name}</h2><label>Название<input className="input" value={reward.title} onChange={e=>setReward({...reward,title:e.target.value})}/></label><label>URL изображения<input type="url" className="input" value={reward.url} onChange={e=>setReward({...reward,url:e.target.value})}/></label><div className="flex justify-end gap-2"><button type="button" disabled={saving} className="btn-secondary" onClick={()=>setReward(null)}>Отмена</button><button disabled={saving} className="btn-primary">Сохранить</button></div></form></div>}
+      {reward && <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"><form onSubmit={saveReward} className="card max-w-lg w-full max-h-[90vh] overflow-y-auto space-y-3"><h2 className="break-words font-semibold">Виртуальная награда: {reward.project.name}</h2><label>Название<input className="input" value={reward.title} onChange={e=>setReward({...reward,title:e.target.value})}/></label><label>URL изображения<input type="url" className="input" value={reward.url} onChange={e=>setReward({...reward,url:e.target.value})}/></label>{reward.url.trim() && <RewardImage src={reward.url.trim()} alt={reward.title || "Предпросмотр награды"} className="mx-auto aspect-square w-full max-w-[320px]" />}<div className="flex justify-end gap-2"><button type="button" disabled={saving} className="btn-secondary" onClick={()=>setReward(null)}>Отмена</button><button disabled={saving} className="btn-primary">Сохранить</button></div></form></div>}
       {congrats && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="card max-w-sm w-full text-center space-y-3">
             <Award className="w-10 h-10 mx-auto" />
             <h2 className="text-base font-semibold">Проект завершен!</h2>
             <p className="text-sm">{congrats.name}</p>{congrats.virtual_reward_title && <p>{congrats.virtual_reward_title}</p>}{congrats.virtual_reward_image_url && <img className="max-h-48 mx-auto object-contain" alt={congrats.virtual_reward_title||"Виртуальная награда"} src={congrats.virtual_reward_image_url}/>}
-            <p className="font-mono text-sm">Начислено: +{congrats.reward_xp} XP · +{congrats.reward_sapphires} 💎</p>
+            <p className="font-mono text-sm">Начислено: +{congrats.earned_reward?.xp??0} XP · +{congrats.earned_reward?.sapphires??0} 💎</p>
             <button className="btn-primary w-full" onClick={() => setCongrats(null)}>Отлично</button>
           </div>
         </div>
