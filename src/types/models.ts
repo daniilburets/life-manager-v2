@@ -187,7 +187,7 @@ export interface ExpenseCategory extends BaseEntity { name: string; }
 export interface MonthlyBudget extends BaseEntity {
   period_month: string;
   currency: string;
-  items: Array<{id:string; label:string; kind:'income'|'expense'; amount:string; category?:string|null}>;
+  items: Array<{id:string; label:string; kind:'income'|'expense'; amount:string; category?:string|null; paymentDate?:string|null; isPaid?:boolean}>;
   notes?:string|null;
 }
 
