@@ -1,3 +1,4 @@
+import './financeTables.css';
 import React, {useState} from 'react';
 import {useLiveQuery} from 'dexie-react-hooks';
 import {db, softDeleteLocal, upsertLocal} from '../lib/db';
@@ -158,16 +159,16 @@ export function SalaryModule() {
     {error&&!draft&&<p className="card text-xs" role="alert">{error}</p>}
     {status&&!draft&&<p className="card text-xs" role="status">{status}</p>}
     {tab==='Реестр'&&<>
-      <div className="card overflow-x-auto"><table className="min-w-full text-xs">
+      <div className="card overflow-x-auto"><table className="finance-compact-table min-w-full text-xs">
         <thead><tr className="border-b border-border">{['Месяц и год','Дата расчёта',...columns.map(([,label])=>label),'Действия'].map(s=><th key={s} scope="col" className="p-2 text-left min-w-[105px]">{s}</th>)}</tr></thead>
         <tbody>{[...rows].reverse().map(r=><tr className="border-b border-border" key={r.id}>
-          <th scope="row" className="p-2 text-left whitespace-nowrap"><button className="underline" aria-label={'Редактировать '+r.period_month.slice(0,7)} onClick={()=>open(r)}>{r.period_month.slice(0,7)}</button></th>
+          <th scope="row" className="p-2 text-left whitespace-nowrap"><button className="finance-row-action underline" aria-label={'Редактировать '+r.period_month.slice(0,7)} onClick={()=>open(r)}>{r.period_month.slice(0,7)}</button></th>
           <td className="p-2 whitespace-nowrap">{r.calculation_date ? r.calculation_date.split('-').reverse().join('.') : '—'}</td>
           {columns.map(([k])=>{
             const v = k==='payroll_gross' ? gross(r) : r[k];
             return <td key={k} className="p-2 whitespace-nowrap">{v==null?'—':timeFields.some(([tk])=>tk===k)?precision(v):rub(v)}</td>;
           })}
-          <td><button className="btn-ghost" onClick={()=>remove(r)}>Удалить</button></td>
+          <td><button className="btn-ghost finance-row-action" onClick={()=>remove(r)}>Удалить</button></td>
         </tr>)}</tbody>
       </table>{!rows.length&&<p className="p-2 text-ink-muted">Нет расчётных листков.</p>}</div>
       <div className="card space-y-2"><h3 className="font-semibold">Импорт истории</h3><p className="text-xs text-ink-muted">JSON старого и нового формата. Существующие месяцы не перезаписываются.</p><input type="file" accept=".json,application/json" onChange={ev=>{const f=ev.target.files?.[0];if(f)void load(f);ev.target.value='';}}/>{pending.length>0&&<><p>Подготовлено записей: {pending.length}</p><div className="flex gap-2"><button className="btn-primary" disabled={busy} onClick={importRows}>Импортировать</button><button className="btn-secondary" disabled={busy} onClick={()=>setPending([])}>Отмена</button></div></>}</div>

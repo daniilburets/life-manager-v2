@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Plus, X } from 'lucide-react';
+import { ArrowLeftRight, Plus, X } from 'lucide-react';
 import { db, newId, upsertLocal } from '../lib/db';
 import { supabase } from '../lib/supabase';
 import type { MonthlyBudget } from '../types/models';
-import { actualTotals, budgetIdForMonth, isBudgetMonth, monthOf, parseBudgetAmount, plannedTotals } from '../lib/monthlyBudgets';
+import { actualTotals, budgetIdForMonth, isBudgetMonth, monthOf, parseBudgetAmount, paymentTotals, plannedTotals } from '../lib/monthlyBudgets';
 import type { BudgetItem } from '../lib/monthlyBudgets';
 
 const fmt = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 5 });
 const monthFmt = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' });
 const money = (value?: number) => value === undefined ? '—' : fmt.format(Math.abs(value) < 0.000005 ? 0 : value);
-const emptyItem = (): BudgetItem => ({ id: newId(), label: '', kind: 'expense', amount: '', category: '' });
+const emptyItem = (kind: BudgetItem['kind'] = 'expense'): BudgetItem => ({ id: newId(), label: '', kind, amount: '', category: '', paymentDate: null, isPaid: false });
 
 type BudgetDraft = { previous?: MonthlyBudget; month: string; notes: string; items: BudgetItem[] };
 
@@ -62,13 +62,13 @@ export default function BudgetModule({ localOnly = !supabase }: { localOnly?: bo
     if (!draft || saving) return;
     setError('');
     if (!isBudgetMonth(draft.month)) { setError('Укажи месяц и год.'); return; }
-    const candidates = draft.items.filter(item => item.label.trim() || item.amount.trim() || item.category?.trim());
+    const candidates = draft.items.filter(item => item.label.trim() || item.amount.trim() || item.category?.trim() || item.paymentDate || item.isPaid);
     if (candidates.some(item => !item.label.trim() || parseBudgetAmount(item.amount) === null)) {
       setError('Укажи название и неотрицательную сумму каждой позиции (до 5 знаков после запятой).');
       return;
     }
     const items = candidates.map(item => ({ ...item, label: item.label.trim(),
-      amount: parseBudgetAmount(item.amount)!, category: item.category?.trim() || null }));
+      amount: parseBudgetAmount(item.amount)!, category: item.category?.trim() || null, paymentDate: item.paymentDate || null, isPaid: item.isPaid === true }));
     setSaving(true);
     try {
       const period_month = draft.month + '-01';
@@ -95,6 +95,7 @@ export default function BudgetModule({ localOnly = !supabase }: { localOnly?: bo
     }
   }
 
+  const payments = draft ? paymentTotals(draft.items.map(i => ({...i, amount: parseBudgetAmount(i.amount) ?? '0'}))) : undefined;
   const draftTotals = draft ? plannedTotals(draft.items.map(i => ({...i, amount: parseBudgetAmount(i.amount) ?? '0'}))) : undefined;
   const months = Array.from({ length: 12 }, (_, i) => year + '-' + String(i + 1).padStart(2, '0'));
   return <section className="space-y-3" aria-labelledby="monthly-budget-title">
@@ -146,37 +147,61 @@ export default function BudgetModule({ localOnly = !supabase }: { localOnly?: bo
     <dialog ref={dialog} className="card m-auto w-[calc(100%_-_2rem)] max-w-4xl max-h-[90dvh] overflow-auto backdrop:bg-black/55"
       aria-labelledby="monthly-budget-editor" onCancel={event => { event.preventDefault(); close(); }}>
       {draft && <form className="space-y-4" onSubmit={save}>
-        <div className="flex items-start justify-between gap-3">
-          <h2 className="text-xl font-bold" id="monthly-budget-editor">{draft.previous ? 'Редактировать бюджет' : 'Спланировать бюджет'}</h2>
-          <button className="btn-ghost" aria-label="Закрыть" type="button" onClick={close} disabled={saving}><X size={18} /></button>
-        </div>
-        <fieldset className="space-y-3" disabled={saving}>
-          <label className="block max-w-xs text-sm">Месяц и год<input className="input" type="month" required
-            readOnly={Boolean(draft.previous)} value={draft.month} onChange={e => setDraft({ ...draft, month: e.target.value })} /></label>
-          <div className="space-y-2">
-            <h3 className="font-semibold">Позиции</h3>
-            <datalist id="budget-category-suggestions">{categories.map(category => <option key={category} value={category} />)}</datalist>
-            {draft.items.map((item, i) => <div key={item.id} className="rounded-lg border border-border p-2 grid grid-cols-2 md:grid-cols-[minmax(0,2fr)_1fr_minmax(0,1.4fr)_1fr_auto] gap-2 items-end">
-              <label className="text-xs">Название<input className="input" value={item.label}
-                placeholder="Например, аренда" aria-label={`Название позиции ${i + 1}`} onChange={e => changeItem(item.id, { label: e.target.value })} /></label>
-              <label className="text-xs">Тип<select className="input" aria-label={`Тип позиции ${i + 1}`} value={item.kind}
-                onChange={e => changeItem(item.id, { kind: e.target.value as BudgetItem['kind'] })}>
-                <option value="expense">Расход</option><option value="income">Доход</option>
-              </select></label>
-              <label className="text-xs">Категория<input className="input" list="budget-category-suggestions"
-                aria-label={`Категория позиции ${i + 1}`} value={item.category ?? ''} onChange={e => changeItem(item.id, { category: e.target.value })} /></label>
-              <label className="text-xs">Сумма, ₽<input className="input" inputMode="decimal"
-                aria-label={`Сумма позиции ${i + 1}`} value={item.amount} onChange={e => changeItem(item.id, { amount: e.target.value })} /></label>
-              <button className="btn-ghost self-end" type="button" aria-label={`Удалить позицию ${i + 1}`}
-                onClick={() => setDraft(d => d && { ...d, items: d.items.filter(v => v.id !== item.id) })}><X size={16} /></button>
-            </div>)}
-            <button className="btn-secondary" type="button"
-              onClick={() => setDraft(d => d && { ...d, items: [...d.items, emptyItem()] })}><Plus size={16} /> Добавить позицию</button>
+        <div className="relative px-7">
+          <div className="flex flex-wrap items-center justify-center gap-x-2 text-xl sm:text-2xl font-bold">
+            <h2 id="monthly-budget-editor">Бюджет на</h2>
+            <input className="min-w-0 max-w-full border-0 bg-transparent p-0 text-center font-bold text-inherit"
+              aria-label="Месяц и год" type="month" required disabled={saving}
+              readOnly={Boolean(draft.previous)} value={draft.month} onChange={e => setDraft({ ...draft, month: e.target.value })} />
           </div>
+          <button className="btn-ghost absolute right-0 top-0" aria-label="Закрыть" type="button" onClick={close} disabled={saving}><X size={18} /></button>
+        </div>
+        <fieldset className="space-y-4" disabled={saving}>
+          <datalist id="budget-category-suggestions">{categories.map(category => <option key={category} value={category} />)}</datalist>
+          {(['income', 'expense'] as const).map(kind => {
+            const heading = kind === 'income' ? 'Доходы' : 'Расходы';
+            return <section className="space-y-2" key={kind} aria-label={heading}>
+              <h3 className="font-semibold">{heading}</h3>
+              <div className="space-y-1">
+              {draft.items.filter(item => item.kind === kind).map((item, i) => {
+                const field = (name: string) => `${heading}: ${name}, позиция ${i + 1}`;
+                const header = (name: string) => i === 0 && <span className="block text-xs text-ink-muted">{name}</span>;
+                return <div key={item.id} className="grid grid-cols-6 gap-x-2 gap-y-1 items-end md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1.15fr)_auto_auto]">
+                  <label className="col-span-2 md:col-span-1 min-w-0">{header('Название')}<input className="input min-w-0" aria-label={field('Название')}
+                    value={item.label} onChange={e => changeItem(item.id, {label:e.target.value})} /></label>
+                  <label className="col-span-2 md:col-span-1 min-w-0">{header('Категория')}<input className="input min-w-0" list="budget-category-suggestions"
+                    aria-label={field('Категория')} value={item.category ?? ''} onChange={e => changeItem(item.id, {category:e.target.value})} /></label>
+                  <label className="col-span-2 md:col-span-1 min-w-0">{header('Сумма, ₽')}<input className="input min-w-0" inputMode="decimal"
+                    aria-label={field('Сумма')} value={item.amount} onChange={e => changeItem(item.id, {amount:e.target.value})} /></label>
+                  <label className="col-span-3 md:col-span-1 min-w-0">{header('Дата платежа')}<input className="input min-w-0" type="date"
+                    aria-label={field('Дата платежа')} value={item.paymentDate ?? ''} onChange={e => changeItem(item.id, {paymentDate:e.target.value || null})} /></label>
+                  <label className="flex flex-col items-center">{header('Оплачено')}<span className="grid h-10 place-items-center relative">
+                    <input className="peer appearance-none h-5 w-5 border border-black rounded-md bg-transparent checked:bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                      type="checkbox" aria-label={field('Оплачено')} checked={item.isPaid === true} onChange={e => changeItem(item.id, {isPaid:e.target.checked})} />
+                    <span className="pointer-events-none absolute hidden peer-checked:block text-xs font-bold text-white" aria-hidden="true">✓</span></span></label>
+                  <div className="col-span-2 md:col-span-1 flex justify-end gap-1 self-end">
+                    <button className="btn-ghost !p-1.5" type="button" aria-label={field(kind === 'income' ? 'Перенести в расходы' : 'Перенести в доходы')}
+                      onClick={() => changeItem(item.id, {kind: kind === 'income' ? 'expense' : 'income'})}><ArrowLeftRight size={16} /></button>
+                    <button className="btn-ghost !p-1.5" type="button" aria-label={field('Удалить')}
+                      onClick={() => setDraft(d => d && { ...d, items: d.items.filter(v => v.id !== item.id) })}><X size={16} /></button>
+                  </div>
+                </div>;
+              })}
+              </div>
+              <button className="btn-secondary" type="button"
+                onClick={() => setDraft(d => d && { ...d, items: [...d.items, emptyItem(kind)] })}><Plus size={16} /> {kind === 'income' ? 'Добавить доход' : 'Добавить расход'}</button>
+            </section>;
+          })}
           <label className="block text-sm">Комментарий<textarea className="input" rows={2} value={draft.notes}
             onChange={e => setDraft({ ...draft, notes: e.target.value })} /></label>
         </fieldset>
-        {draftTotals && <p className="text-sm tabular-nums">Доходы: {money(draftTotals.income)} · Расходы: {money(draftTotals.expense)} · Остаток: {money(draftTotals.income - draftTotals.expense)}</p>}
+        {draftTotals && payments && <dl className="grid grid-cols-2 gap-x-3 gap-y-5 py-2 text-center tabular-nums">
+          {([['Доходы', draftTotals.income], ['Расходы', draftTotals.expense], ['Оплачено', payments.paid], ['Осталось заплатить', payments.remaining]] as const).map(([label, value]) =>
+            <div key={label} className="flex min-w-0 flex-col-reverse gap-1">
+              <dt className="text-sm text-ink-muted">{label}</dt>
+              <dd className="text-xl sm:text-3xl font-bold break-words">{money(value)}</dd>
+            </div>)}
+        </dl>}
         {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
         <footer className="flex flex-wrap justify-end gap-2">
           <button className="btn-secondary" type="button" onClick={close} disabled={saving}>Отмена</button>

@@ -1,3 +1,4 @@
+import './financeTables.css';
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Receipt as ReceiptIcon, Edit2, Trash2 } from 'lucide-react';
@@ -86,6 +87,9 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   const accountHasHistory = accountHistory.length > 0 || (accountEdit ? receipts.some(r => r.account_id === accountEdit.id) : false);
 
 
+  // A credit card can be excluded from accumulated savings without being unusable.
+  const transactionAccounts = (selectedId: string) => accounts.filter(a =>
+    !a.is_archived || a.id === selectedId || a.name.trim().toLocaleLowerCase('ru-RU') === 'кредитка (сбер)');
   // Одиночная операция
   const [txForm, setTxForm] = useState({
     title: '',
@@ -96,6 +100,7 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
     category: '',
     date: '',
     target_amount: '',
+    project_id: '',
   });
 
   // Умный чек (строго ручной ввод без QR и OCR)
@@ -108,7 +113,7 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   function dateInput(d:Date){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');}
   function openTx(t?:Transaction){
     setEditing(t||null);setTxError('');
-    setTxForm({title:t?.title||'',tx_type:t?.tx_type||'expense',amount:t?String(t.amount):'',from_account_id:t?.from_account_id||'',to_account_id:t?.to_account_id||'',category:t?.category||'',date:dateInput(t?new Date(t.occurred_at):new Date()),target_amount:t?.target_amount==null?'':String(Math.abs(t.target_amount))});
+    setTxForm({title:t?.title||'',tx_type:t?.tx_type||'expense',amount:t?String(t.amount):'',from_account_id:t?.from_account_id||'',to_account_id:t?.to_account_id||'',category:t?.category||'',project_id:t?.project_id||'',date:dateInput(t?new Date(t.occurred_at):new Date()),target_amount:t?.target_amount==null?'':String(Math.abs(t.target_amount))});
     setTxOpen(true);
   }
   // Reverse old effects, then apply the new effects using a single local transaction.
@@ -139,7 +144,7 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
     }
     setSaving(true);setTxError('');
     try{
-      await db.transaction('rw',db.transactions,db.accounts,db.sync_queue,async()=>{
+      await db.transaction('rw',db.transactions,db.accounts,db.projects,db.sync_queue,async()=>{
         const old=editing?await db.transactions.get(editing.id):undefined;
         if(editing&&(!old||old.is_deleted))throw Error('Операция уже удалена.');
         if(old?.receipt_id)throw Error('Операция связана с чеком. Изменение пока недоступно.');
@@ -149,8 +154,13 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
         if(fromAcc&&toAcc&&fromAcc.currency===toAcc.currency&&type==='currency_exchange')throw Error('Для одной валюты выберите перевод между счетами.');
         const date=old?new Date(old.occurred_at):new Date();
         const [y,m,d]=txForm.date.split('-').map(Number);date.setFullYear(y,m-1,d);
+        const projectId=txForm.project_id||null;
+        if(projectId&&projectId!==old?.project_id){
+          const project=await db.projects.get(projectId);
+          if(!project||project.is_deleted||project.entity_kind!=='project')throw Error('Проект больше недоступен.');
+        }
         const selectedCategory = categories.find(c=>c.key === categoryKey(txForm.category));
-        const next={...(old||{}),title:txForm.title.trim(),occurred_at:date.toISOString(),tx_type:type,amount,currency:fromAcc?.currency||toAcc?.currency||'RUB',from_account_id:from,to_account_id:to,category:selectedCategory?.name||txForm.category.trim()||null,target_amount:type==='currency_exchange'?Math.sign(amount)*target:null};
+        const next={...(old||{}),title:txForm.title.trim(),occurred_at:date.toISOString(),tx_type:type,amount,currency:fromAcc?.currency||toAcc?.currency||'RUB',from_account_id:from,to_account_id:to,project_id:projectId,category:selectedCategory?.name||txForm.category.trim()||null,target_amount:type==='currency_exchange'?Math.sign(amount)*target:null};
         const deltas=new Map<string,number>();if(old)effects(old,-1,deltas);effects(next,1,deltas);
         await applyDeltas(deltas);await upsertLocal('transactions',next);
       });
@@ -357,7 +367,7 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
           <p className="text-xs text-ink-muted">Среднее, минимум и максимум рассчитаны по шести месяцам, включая текущий и месяцы без трат. Валютные расходы пересчитаны в рубли по курсам счетов.</p>
           {categoryHistory.unavailableRate>0&&<p className="text-xs text-ink-muted">Не включено операций без курса: {categoryHistory.unavailableRate}.</p>}
           <div className="overflow-x-auto">
-            <table className="w-full text-xs whitespace-nowrap">
+            <table className="finance-compact-table finance-column-lines w-full text-xs whitespace-nowrap">
               <thead><tr className="border-b border-ink">
                 {['Название','Среднее в месяц','Минимум','Максимум',...categoryHistory.months.map(m=>m.label)].map(h=><th key={h} scope="col" className="px-3 py-2 text-right first:text-left">{h}</th>)}
               </tr></thead>
@@ -366,7 +376,7 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
                   const values=categoryHistory.totals.get(c.key)||[0,0,0,0,0,0];
                   const stats=[values.reduce((a,b)=>a+b,0)/values.length,Math.min(...values),Math.max(...values),...values];
                   return <tr key={c.key} className="border-b border-border">
-                    <th scope="row" className="px-3 py-2 text-left">{c.key?<button type="button" className="btn-ghost font-semibold" onClick={()=>openCategory(c)}>{c.name}</button>:c.name}</th>
+                    <th scope="row" className="px-3 py-2 text-left">{c.key?<button type="button" className="btn-ghost finance-row-action font-semibold" onClick={()=>openCategory(c)}>{c.name}</button>:c.name}</th>
                     {stats.map((v,i)=><td key={i} className="px-3 py-2 text-right font-mono">{money(v,2)} ₽</td>)}
                   </tr>;
                 })}
@@ -378,10 +388,10 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
       )}
 
       {view === 'journal' && (
-        <div className="card overflow-x-auto space-y-2">
-          <div className="flex justify-between items-center text-xs"><span>Операций: {journalRows.length} из {transactions.length}</span><button className="btn-secondary" onClick={()=>setJournalFilters({})}>Сбросить фильтры</button></div>
-          <table className="w-full text-xs border-collapse"><thead><tr className="border-b border-ink">{journalColumns.map(c=><th key={c.key} className="p-2 text-left"><button onClick={()=>setJournalSort({key:c.key,desc:journalSort.key===c.key?!journalSort.desc:false})}>{c.label} {journalSort.key===c.key?(journalSort.desc?'↓':'↑'):'↕'}</button><input className="input min-w-[100px] mt-1" aria-label={'Фильтр '+c.label} placeholder="Фильтр" value={journalFilters[c.key]||''} onChange={e=>setJournalFilters({...journalFilters,[c.key]:e.target.value})}/></th>)}<th>Действия</th></tr></thead>
-          <tbody>{journalRows.map(t=><tr key={t.id} className="border-b border-border">{journalColumns.map(c=><td key={c.key} className="p-2">{c.display?c.display(t):c.value(t)||'—'}</td>)}<td className="whitespace-nowrap"><button disabled={saving} className="btn-ghost p-1" title="Редактировать" onClick={()=>{const receipt=receipts.find(r=>r.id===t.receipt_id);if(receipt)setReceiptView(receipt);else openTx(t);}}><Edit2 size={14}/></button><button disabled={saving} className="btn-ghost p-1" title="Удалить" onClick={()=>removeTx(t)}><Trash2 size={14}/></button></td></tr>)}</tbody></table>
+        <div className="card min-w-0 space-y-2">
+          <div className="flex flex-wrap gap-2 justify-between items-center text-xs"><span>Операций: {journalRows.length} из {transactions.length}</span><button className="btn-secondary" onClick={()=>setJournalFilters({})}>Сбросить фильтры</button></div>
+          <div className="max-w-full overflow-x-auto" tabIndex={0} role="region" aria-label="Таблица журнала операций"><table className="finance-compact-table finance-column-lines finance-journal w-full text-xs border-collapse"><thead><tr className="border-b border-ink">{journalColumns.map(c=><th scope="col" key={c.key} className="p-2 text-left"><button className="finance-journal-heading" onClick={()=>setJournalSort({key:c.key,desc:journalSort.key===c.key?!journalSort.desc:false})}>{c.label} {journalSort.key===c.key?(journalSort.desc?'↓':'↑'):'↕'}</button><input className="input min-w-[100px] mt-1" aria-label={'Фильтр '+c.label} placeholder="Фильтр" value={journalFilters[c.key]||''} onChange={e=>setJournalFilters({...journalFilters,[c.key]:e.target.value})}/></th>)}<th scope="col" className="finance-journal-heading text-left">Действия</th></tr></thead>
+          <tbody>{journalRows.map(t=><tr key={t.id} className="border-b border-border">{journalColumns.map(c=><td key={c.key} className="p-2">{c.key==='type' && (t.tx_type==='income'||t.tx_type==='expense') ? <span className={'finance-type-chip finance-type-'+t.tx_type}>{c.value(t)}</span> : c.key==='title' ? <strong>{c.value(t)||'—'}</strong> : c.display?c.display(t):c.value(t)||'—'}</td>)}<td className="whitespace-nowrap"><button disabled={saving} className="btn-ghost p-1" title="Редактировать" onClick={()=>{const receipt=receipts.find(r=>r.id===t.receipt_id);if(receipt)setReceiptView(receipt);else openTx(t);}}><Edit2 size={14}/></button><button disabled={saving} className="btn-ghost p-1" title="Удалить" onClick={()=>removeTx(t)}><Trash2 size={14}/></button></td></tr>)}</tbody></table></div>
           {journalRows.length===0 && <p className="text-ink-muted">Нет операций по выбранным фильтрам.</p>}
         </div>
       )}
@@ -479,19 +489,24 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
               ...categories.map(c=>({id:c.name,name:c.name})),
               ...(txForm.category&&!categories.some(c=>c.name===txForm.category)?[{id:txForm.category,name:txForm.category}]:[]),
             ]} onChange={category=>setTxForm({...txForm,category})}/></div>
+            <label className="block">Проект<select className="input w-full" value={txForm.project_id} onChange={e=>setTxForm({...txForm,project_id:e.target.value})}>
+              <option value="">Без проекта</option>
+              {projects.filter(p=>(!p.is_deleted&&p.entity_kind==='project')||p.id===txForm.project_id).map(p=><option key={p.id} value={p.id}>{p.name}{p.is_deleted?' (удалён)':''}</option>)}
+              {txForm.project_id&&!projects.some(p=>p.id===txForm.project_id)&&<option value={txForm.project_id}>Текущий проект недоступен</option>}
+            </select></label>
             <label className="block">Тип операции<select className="input w-full" value={txForm.tx_type} onChange={e=>setTxForm({...txForm,tx_type:e.target.value as Transaction['tx_type']})}>
               {Object.entries(operationTitle).map(([type,title])=><option key={type} value={type}>{title}</option>)}
             </select></label>
             {txForm.tx_type!=='income'&&(
               <label className="block">{txForm.tx_type==='adjustment'?'Счёт':'Счёт списания'}<select required className="input w-full" value={txForm.from_account_id} onChange={e=>setTxForm({...txForm,from_account_id:e.target.value})}>
                 <option value="">Выберите счёт</option>
-                {accounts.filter(a=>!a.is_archived||a.id===txForm.from_account_id).map(a=><option key={a.id} value={a.id}>{a.name} ({a.currency})</option>)}
+                {transactionAccounts(txForm.from_account_id).map(a=><option key={a.id} value={a.id}>{a.name} ({a.currency}){a.is_archived?' · Архив':''}</option>)}
               </select></label>
             )}
             {txForm.tx_type!=='expense'&&txForm.tx_type!=='adjustment'&&(
               <label className="block">Счёт зачисления<select required className="input w-full" value={txForm.to_account_id} onChange={e=>setTxForm({...txForm,to_account_id:e.target.value})}>
                 <option value="">Выберите счёт</option>
-                {accounts.filter(a=>!a.is_archived||a.id===txForm.to_account_id).map(a=><option key={a.id} value={a.id}>{a.name} ({a.currency})</option>)}
+                {transactionAccounts(txForm.to_account_id).map(a=><option key={a.id} value={a.id}>{a.name} ({a.currency}){a.is_archived?' · Архив':''}</option>)}
               </select></label>
             )}
             {txForm.tx_type==='currency_exchange'&&<label className="block">Сумма в валюте зачисления (без знака)<input required inputMode="decimal" className="input w-full" value={txForm.target_amount} onChange={e=>setTxForm({...txForm,target_amount:e.target.value})}/></label>}

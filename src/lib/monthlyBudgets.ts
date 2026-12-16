@@ -54,3 +54,15 @@ export async function budgetIdForMonth(userId: string, month: string) {
   const hex = Array.from(bytes.slice(0, 16), b => b.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/** An income receipt is not an expense payment. Legacy rows are unpaid. */
+export function paymentTotals(items: readonly BudgetItem[]) {
+  return items.reduce((total, item) => {
+    const amount = Number(item.amount);
+    if (item.kind === 'expense' && Number.isFinite(amount)) {
+      if (item.isPaid === true) total.paid += amount;
+      else total.remaining += amount;
+    }
+    return total;
+  }, { paid: 0, remaining: 0 });
+}
