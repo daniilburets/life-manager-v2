@@ -3,11 +3,12 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 interface AuthGateProps {
   onLocalMode: () => void;
+  canOpenLocalMode: boolean;
   recoveryMessage?: string;
   onRetry: () => void;
 }
 
-export const AuthGate: React.FC<AuthGateProps> = ({ onLocalMode, recoveryMessage, onRetry }) => {
+export const AuthGate: React.FC<AuthGateProps> = ({ onLocalMode, canOpenLocalMode, recoveryMessage, onRetry }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +52,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLocalMode, recoveryMessage
         {recoveryMessage ? (
           <div className="space-y-3">
             <p role="status" className="text-sm text-ink-muted">{recoveryMessage}</p>
-            <p className="text-xs text-ink-muted">Восстановление повторяется автоматически, пока приложение открыто. Можно открыть локальные данные без облачной синхронизации.</p>
+            <p className="text-xs text-ink-muted">Восстановление повторяется автоматически, пока приложение открыто. {canOpenLocalMode && 'Можно открыть данные, сохранённые на этом устройстве, без облачной синхронизации.'}</p>
             <button type="button" className="btn-primary w-full" onClick={onRetry}>Проверить соединение и сессию</button>
           </div>
         ) : isSupabaseConfigured ? (
@@ -97,11 +98,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLocalMode, recoveryMessage
           </div>
         )}
 
-        <div className="pt-2 border-t border-border">
+        {canOpenLocalMode && <div className="pt-2 border-t border-border">
           <button type="button" onClick={onLocalMode} className="btn-secondary w-full">
-            Открыть в локальном офлайн-режиме (IndexedDB)
+            {recoveryMessage ? 'Открыть сохранённые данные офлайн' : 'Открыть в локальном офлайн-режиме (IndexedDB)'}
           </button>
-        </div>
+        </div>}
       </div>
     </div>
   );
