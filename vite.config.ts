@@ -13,7 +13,7 @@ export default defineConfig({
         name: 'Менеджер управления жизнью 2.0',
         short_name: 'LifeOS 2.0',
         description: 'Local-First PWA для самоорганизации, учета ресурсов и аналитики',
-        theme_color: '#111111',
+        theme_color: '#ffffff',
         background_color: '#ffffff',
         display: 'standalone',
         orientation: 'portrait-primary',
