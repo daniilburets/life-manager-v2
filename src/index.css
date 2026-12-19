@@ -190,3 +190,22 @@ input[type=range]{accent-color:#1766a6}
 .lm-notification-item strong{font-weight:650}
 .lm-notification-item small{font-size:.75rem}
 @media(max-width:630px){.lm-notifications-form{grid-template-columns:1fr}.lm-notifications-nav .btn-secondary,.lm-notifications-nav .btn-primary{font-size:.72rem;padding-inline:10px}}
+
+/* Mobile WebKit: reserve system UI insets, including sticky/fixed chrome.
+   Preserve pinch-to-zoom for accessibility; prevent only automatic input zoom. */
+.lm-header{top:env(safe-area-inset-top,0px)}
+.lm-sidebar{top:calc(14px + env(safe-area-inset-top,0px));bottom:calc(14px + env(safe-area-inset-bottom,0px));left:calc(14px + env(safe-area-inset-left,0px))}
+.lm-workspace{min-height:100dvh}
+.lm-auth-screen{min-height:100dvh;padding-top:max(16px,env(safe-area-inset-top,0px));padding-bottom:max(16px,env(safe-area-inset-bottom,0px));padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.lm-mobile-nav{top:calc(8px + env(safe-area-inset-top,0px));bottom:calc(8px + env(safe-area-inset-bottom,0px));left:calc(8px + env(safe-area-inset-left,0px))}
+@media(min-width:768px){
+  .lm-workspace{margin-left:calc(var(--nav-width) + 28px + env(safe-area-inset-left,0px))}
+}
+@media(any-pointer:coarse){
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,select,[contenteditable]:not([contenteditable="false"]){font-size:16px!important}
+  .lm-shell .input.lm-project-name{font-size:1.65rem!important}
+}
+@media(max-width:767px){
+  .lm-header{padding-left:max(14px,env(safe-area-inset-left,0px));padding-right:max(14px,env(safe-area-inset-right,0px))}
+  .lm-content-layout{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+}
