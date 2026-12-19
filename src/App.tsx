@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { liveQuery } from 'dexie';
 import { db } from './lib/db';
-import { supabase, isTerminalSessionError } from './lib/supabase';
+import { supabase, isTerminalSessionError, hasPersistedAuthSession } from './lib/supabase';
 import { ensureLocalSeedData, fullSync, subscribeTimerRealtime, refreshTimerState } from './lib/sync';
 import { AuthGate } from './components/AuthGate';
 import { DashboardModule } from './modules/DashboardModule';
@@ -103,7 +103,7 @@ export const App: React.FC = () => {
         needsRetry = false;
         setAuthIssue('');
         setAuthenticated(Boolean(data.session));
-        if (data.session) setLocalOnly(false);
+        setLocalOnly(false);
       } catch {
         if (disposed || current !== generation) return;
         needsRetry = true;
@@ -193,11 +193,13 @@ export const App: React.FC = () => {
   if (!authenticated && !localOnly) {
     return <AuthGate
       recoveryMessage={authIssue}
+      canOpenLocalMode={!supabase || Boolean(authIssue && hasPersistedAuthSession())}
       onRetry={() => retryAuth.current()}
       onLocalMode={() => {
-        if (authIssue) {
-          // Recovery uses the existing cache without generating fresh seed rows.
-          setLocalOnly(true);
+        if (supabase) {
+          // A deliberate sign-out or missing session is not an offline login.
+          // Use only an existing device cache during temporary recovery.
+          if (authIssue && hasPersistedAuthSession()) setLocalOnly(true);
           return;
         }
         void ensureLocalSeedData().then(() => setLocalOnly(true)).catch(error => alert(String(error)));
