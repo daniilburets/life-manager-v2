@@ -10,6 +10,18 @@ export const isSupabaseConfigured = Boolean(
     !supabaseUrl.includes('YOUR_PROJECT_REF')
 );
 
+// Supabase's default storage key. Check presence only: do not copy tokens,
+ // treat them as a valid server session, or resurrect revoked credentials.
+export function hasPersistedAuthSession(): boolean {
+  if (!supabaseUrl) return false;
+  try {
+    const projectRef = new URL(supabaseUrl).hostname.split('.')[0];
+    return Boolean(localStorage.getItem('sb-' + projectRef + '-auth-token'));
+  } catch {
+    return false;
+  }
+}
+
 // Only explicit server-side session rejection should send a user to login.
 export function isTerminalSessionError(error: unknown): boolean {
   const value = error as { name?: string; code?: string } | null;
