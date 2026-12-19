@@ -18,6 +18,50 @@ function strings(obj:Record<string,unknown>){return Object.fromEntries(Object.en
 function localDate(d=new Date()){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');}
 const numeric=(v:string|undefined)=>v==null||v===''?null:Number(v);
 const invStatus:[string,string][]=[['in_use','Используется'],['in_storage','На хранении'],['packed','Упаковано'],['in_transit','В пути'],['unpacked','Распаковано'],['lent_out','Одолжено'],['in_repair','В ремонте'],['to_sell','На продажу'],['discarded','Списано']];
+type PhotoFit = 'auto' | 'contain' | 'cover';
+type ItemWithPhoto = InventoryItem & {photo_url?:string|null};
+function readFit(id:string):PhotoFit {
+  try {
+    const fit = localStorage.getItem('inventory-fit:'+id);
+    if(fit==='contain'||fit==='cover') return fit;
+  } catch { /* Storage may be disabled. */ }
+  return 'auto';
+}
+function ItemPhoto({url,fit,icon,preview=false}:{url?:string|null;fit:PhotoFit;icon?:string|null;preview?:boolean}){
+  const [failed,setFailed]=useState('');
+  const contain=fit==='contain'||(fit==='auto'&&/\.png(?:[?#]|$)|^data:image\/png/i.test(url||''));
+  return <div className="inv-photo">
+    {url&&url!==failed
+      ? <img src={url} alt="" loading={preview?'eager':'lazy'} referrerPolicy="no-referrer"
+          className={contain?'object-contain p-[4%]':'object-cover'} onError={()=>setFailed(url)}/>
+      : <div className="inv-placeholder">
+          {icon?<span>{icon}</span>:<Package size={76} strokeWidth={1.2}/>}
+          {preview&&<small>{url?'Фото недоступно':'Добавьте ссылку на фото'}</small>}
+        </div>}
+  </div>;
+}
+
+function ItemCard({item,open,maintenance}:{item:ItemWithPhoto;open:()=>void;maintenance:()=>void}){
+  const change=(step:number)=>upsertLocal('inventory_items',{...item,quantity:Math.max(0,Number(item.quantity)+step)});
+  return <article className="inv-tile">
+    <ItemPhoto url={item.photo_url} icon={item.icon} fit={readFit(item.id)}/>
+    {!item.is_consumable&&<button className="inv-service" title="Создать задачу ТО" aria-label="Создать задачу ТО" onClick={maintenance}><Wrench size={16}/></button>}
+    <div className="inv-overlay">
+      <strong className="inv-glass inv-count">{item.quantity} {item.unit}</strong>
+      <div className="inv-glass inv-info">
+        <button className="inv-title" title={item.name} onClick={open}>{item.name}</button>
+        <p className="truncate" title={item.category||''}>{item.category||'Без категории'}</p>
+        <p className="uppercase truncate">{invStatus.find(([key])=>key===item.status)?.[1]}</p>
+        <div className="inv-buttons">
+          <button aria-label="Увеличить количество" onClick={()=>change(1)}>+</button>
+          <button aria-label="Уменьшить количество" disabled={item.quantity<=0} onClick={()=>change(-1)}>−</button>
+          <button onClick={open}>Редактировать</button>
+        </div>
+      </div>
+    </div>
+  </article>;
+}
+
 export const InventoryModule:React.FC<{shell:ShellProps;consumablesOnly?:boolean}>=({shell,consumablesOnly})=>{
  const items=useLiveQuery(()=>db.inventory_items.filter(i=>!i.is_deleted&&Boolean(i.is_consumable)===Boolean(consumablesOnly)).toArray(),[consumablesOnly],[]);
  const categories=useLiveQuery(()=>db.inventory_categories.filter(c=>!c.is_deleted).toArray(),[],[]);
@@ -27,13 +71,80 @@ export const InventoryModule:React.FC<{shell:ShellProps;consumablesOnly?:boolean
  const projects=useLiveQuery(()=>db.projects.filter(x=>!x.is_deleted).toArray(),[],[]);
  const receipts=useLiveQuery(()=>db.receipts.filter(x=>!x.is_deleted).toArray(),[],[]);
  const [view,setView]=useState('cards');const [edit,setEdit]=useState<InventoryItem|null|undefined>(undefined);const [v,setV]=useState<Record<string,string>>({});
- function open(item?:InventoryItem){setEdit(item||null);setV({quantity:'1',unit:'шт',status:'in_use',is_consumable:String(Boolean(consumablesOnly)),min_stock_threshold:'0',...strings((item||{}) as unknown as Record<string,unknown>)});}
+ const [fit,setFit]=useState<PhotoFit>('auto');
+ function open(item?:InventoryItem){
+   setFit(item?readFit(item.id):'auto');
+   const initial=strings((item||{}) as unknown as Record<string,unknown>);
+   initial.importance_level=String(Math.min(10,Math.max(1,Math.round(Number(initial.importance_level)||1))));
+   setEdit(item||null);setV({quantity:'1',unit:'шт',status:'in_use',is_consumable:String(Boolean(consumablesOnly)),min_stock_threshold:'0',...initial});}
  const fields:Field[]=[{key:'name',label:'Название',required:true},{key:'quantity',label:'Количество',type:'number',min:0,step:'.01',required:true},{key:'unit',label:'Единица',required:true},{key:'status',label:'Статус',options:invStatus},{key:'category',label:'Категория',options:[['','Без категории'],...[...new Set([...categories.map(c=>c.name),...allCategories.map(i=>i.category||'').filter(Boolean)])].sort().map((c):[string,string]=>[c,c])]},{key:'location_id',label:'Место хранения',search:locations},{key:'sphere_id',label:'Сфера',search:spheres},{key:'project_id',label:'Проект',search:projects.filter(p=>!v.sphere_id||p.sphere_id===v.sphere_id)},{key:'usage_frequency',label:'Частота использования'},{key:'importance_level',label:'Важность',type:'number',min:0,step:'1'},{key:'color',label:'Цвет'},{key:'model',label:'Модель'},{key:'purchase_price',label:'Цена покупки',type:'number',min:0,step:'.01'},{key:'purchase_date',label:'Дата покупки',type:'date'},...(v.is_consumable==='true'?[{key:'expiration_date',label:'Годен до',type:'date'}]:[{key:'lifespan_months',label:'Срок службы (мес.)',type:'number',min:0,step:'1'}]),{key:'dimensions',label:'Габариты'},{key:'weight_kg',label:'Вес (кг)',type:'number',min:0,step:'.001'},{key:'specs_description',label:'Характеристики',type:'textarea'},...(v.is_consumable==='true'?[]:[{key:'last_maintenance_date',label:'Последнее ТО',type:'date'},{key:'maintenance_interval_days',label:'Интервал ТО (дни)',type:'number',min:0,step:'1'},{key:'warranty_until',label:'Гарантия до',type:'date'}]),{key:'is_consumable',label:'Расходник',options:[['false','Нет'],['true','Да']]},{key:'min_stock_threshold',label:'Минимальный запас',type:'number',min:0,step:'.01'},{key:'lent_to',label:'Кому одолжено'},{key:'icon',label:'Иконка продукта (символ или эмодзи)'},{key:'photo_url',label:'Ссылка на фото',type:'url'},{key:'receipt_id',label:'Чек',search:receipts.map(r=>({id:r.id,name:r.store_name+' · '+r.purchased_at.slice(0,10)}))},{key:'tags',label:'Теги через запятую'}];
- async function save(e:React.FormEvent){e.preventDefault();if(!v.name?.trim())return;const data:Record<string,unknown>={...(edit||{})};for(const f of fields)data[f.key]=f.type==='number'?numeric(v[f.key]):v[f.key]||null;Object.assign(data,{name:v.name.trim(),quantity:Number(v.quantity),is_consumable:v.is_consumable==='true',min_stock_threshold:Number(v.min_stock_threshold||0),tags:(v.tags||'').split(',').map(x=>x.trim()).filter(Boolean)});await upsertLocal('inventory_items',data);setEdit(undefined);}
+ async function save(e:React.FormEvent){e.preventDefault();if(!v.name?.trim())return;const data:Record<string,unknown>={...(edit||{})};for(const f of fields)data[f.key]=f.type==='number'?numeric(v[f.key]):v[f.key]||null;Object.assign(data,{name:v.name.trim(),quantity:Number(v.quantity),is_consumable:v.is_consumable==='true',min_stock_threshold:Number(v.min_stock_threshold||0),tags:(v.tags||'').split(',').map(x=>x.trim()).filter(Boolean)});const saved=await upsertLocal('inventory_items',data);
+   try {
+     const key='inventory-fit:'+saved.id;
+     if(fit==='auto') localStorage.removeItem(key);
+     else localStorage.setItem(key,fit);
+   } catch { /* The record still saves when preferences are unavailable. */ }
+   setEdit(undefined);
+ }
  async function maintenance(item:InventoryItem){await upsertLocal('task',{title:'Провести техническое обслуживание '+item.name,status:'ЗАПЛАНИРОВАННО',planned_date:todayISO(),priority:'P3',sphere_id:item.sphere_id||null,project_id:item.project_id||null});}
  const actions=(item:InventoryItem)=><div className="flex flex-wrap gap-1"><button className="btn-secondary" onClick={()=>upsertLocal('inventory_items',{...item,quantity:Math.max(0,Number(item.quantity)-1)})}>−1</button><button className="btn-secondary" onClick={()=>upsertLocal('inventory_items',{...item,quantity:Number(item.quantity)+1})}>+1</button><button className="btn-ghost" onClick={()=>open(item)}>Правка</button>{!consumablesOnly&&<button className="btn-ghost" onClick={()=>maintenance(item)}><Wrench size={14}/> ТО</button>}</div>;
  const controls=<div className="space-y-2"><button className="btn-primary w-full" onClick={()=>open()}>{consumablesOnly?'Добавить расходник':'Добавить вещь'}</button><button className="btn-secondary w-full" onClick={()=>setView(view==='cards'?'table':'cards')}>{view==='cards'?'Таблица':'Карточки'}</button></div>;
- return <Layout {...shell} sidebarContent={controls}><div className="flex flex-wrap justify-between items-center gap-2"><h1>{consumablesOnly?'Расходники':'Инвентарь'}</h1><div className="flex gap-2"><button className="btn-secondary" onClick={()=>setView(view==='cards'?'table':'cards')}>{view==='cards'?'Таблица':'Карточки'}</button><button className="btn-primary" onClick={()=>open()}>Добавить вещь</button></div></div>{view==='table'?<div className="card overflow-x-auto"><table className="w-full text-xs"><thead><tr>{['Название','Количество','Категория','Место','Статус','Цена','Действия'].map(x=><th key={x} className="text-left">{x}</th>)}</tr></thead><tbody>{items.map(i=><tr key={i.id}><td><button onClick={()=>open(i)}>{i.name}</button></td><td>{i.quantity} {i.unit}</td><td>{i.category}</td><td>{locations.find(l=>l.id===i.location_id)?.name}</td><td>{invStatus.find(([x])=>x===i.status)?.[1]}</td><td>{i.purchase_price??'—'}</td><td>{actions(i)}</td></tr>)}</tbody></table></div>:<div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">{items.map(i=><div className="card space-y-3" key={i.id}>{(i as any).photo_url&&<img src={(i as any).photo_url} alt={i.name} className="w-full h-36 object-cover rounded-xl"/>}<button className="text-left font-semibold" onClick={()=>open(i)}>{i.name}</button><p className="text-xl font-bold">{i.quantity} {i.unit}</p><p className="text-xs text-ink-muted">{i.category||''} · {invStatus.find(([x])=>x===i.status)?.[1]}</p>{actions(i)}</div>)}</div>}{edit!==undefined&&<Editor title={edit?'Редактировать вещь':'Новая вещь'} onClose={()=>setEdit(undefined)} onSave={save}><FieldSet fields={fields} values={v} set={(k,val)=>setV(old=>({...old,[k]:val,...(k==='sphere_id'?{project_id:''}:k==='project_id'&&val?{sphere_id:projects.find(p=>p.id===val)?.sphere_id||old.sphere_id}:{})}))}/></Editor>}</Layout>;
+ const set=(k:string,val:string)=>setV(old=>({...old,[k]:val,...(k==='sphere_id'?{project_id:''}:k==='project_id'&&val?{sphere_id:projects.find(p=>p.id===val)?.sphere_id||old.sphere_id}:{})}));
+ const left=['status','category','location_id','sphere_id','project_id','usage_frequency'];
+ const purchase=['purchase_date','purchase_price'];
+ const special=['name','photo_url','importance_level','color',...left,...purchase];
+ const group=(keys:string[])=><FieldSet fields={keys.flatMap(key=>fields.filter(f=>f.key===key))} values={v} set={set}/>;
+ const importance=Number(v.importance_level);
+ const hex=/^#[a-f0-9]{6}$/i.test(v.color||'');
+ const editor=edit!==undefined&&<div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3">
+   <form className="card w-full max-w-5xl max-h-[94dvh] overflow-y-auto inv-form" onSubmit={save}
+     role="dialog" aria-modal="true" aria-label={edit?'Редактировать вещь':'Новая вещь'}>
+     <div className="grid md:grid-cols-[2fr_3fr] gap-6">
+       <div className="min-w-0 space-y-3">
+         <input required className="input lm-project-name" aria-label="Название вещи" placeholder="Название вещи" value={v.name||''} onChange={e=>set('name',e.target.value)}/>
+         <ItemPhoto url={v.photo_url} fit={fit} icon={v.icon} preview/>
+         <div className="inv-single">{group(left)}</div>
+       </div>
+       <div className="min-w-0 space-y-4">
+         <div className="flex flex-wrap items-start gap-5 text-xs">
+           <div className="space-y-1">
+             <label className="block" htmlFor="item-color">Цвет</label>
+             <div className="flex items-center gap-1">
+               <input id="item-color" type="color" className="inv-color" value={hex?v.color:'#d9ecff'} onChange={e=>set('color',e.target.value)}/>
+               {v.color&&<button type="button" aria-label="Убрать цвет" className="p-2" onClick={()=>set('color','')}>×</button>}
+             </div>
+             {!hex&&<small>{v.color||'Не задан'}</small>}
+           </div>
+           <div className="space-y-1">
+             <span>Важность</span>
+             <div className="flex items-center gap-2">
+               <button className="btn-secondary" type="button" aria-label="Снизить важность" disabled={importance<=1} onClick={()=>set('importance_level',String(importance-1))}>−</button>
+               <output className="w-6 text-center font-bold text-base">{importance}</output>
+               <button className="btn-secondary" type="button" aria-label="Повысить важность" disabled={importance>=10} onClick={()=>set('importance_level',String(importance+1))}>+</button>
+             </div>
+           </div>
+         </div>
+         <div className="inv-purchase">{group(purchase)}</div>
+         <div className="grid sm:grid-cols-2 gap-3">
+           <div className="inv-single">{group(['photo_url'])}</div>
+           <label className="block text-xs space-y-1"><span>Отображение на устройстве</span>
+             <select className="input" value={fit} onChange={e=>setFit(e.target.value as PhotoFit)}>
+               <option value="auto">Авто</option><option value="contain">Предмет целиком</option><option value="cover">Заполнить фото</option>
+             </select>
+           </label>
+         </div>
+         <FieldSet fields={fields.filter(f=>!special.includes(f.key))} values={v} set={set}/>
+       </div>
+     </div>
+     <div className="sticky bottom-0 flex justify-end gap-2 bg-white py-3 mt-3">
+       <button type="button" className="btn-secondary" onClick={()=>setEdit(undefined)}>Отмена</button>
+       <button className="btn-primary">Сохранить</button>
+     </div>
+   </form>
+ </div>;
+ return <Layout {...shell} sidebarContent={controls}><div className="flex flex-wrap justify-between items-center gap-2"><h1>{consumablesOnly?'Расходники':'Инвентарь'}</h1><div className="flex gap-2"><button className="btn-secondary" onClick={()=>setView(view==='cards'?'table':'cards')}>{view==='cards'?'Таблица':'Карточки'}</button><button className="btn-primary" onClick={()=>open()}>Добавить вещь</button></div></div>{view==='table'?<div className="card overflow-x-auto"><table className="w-full text-xs"><thead><tr>{['Название','Количество','Категория','Место','Статус','Цена','Действия'].map(x=><th key={x} className="text-left">{x}</th>)}</tr></thead><tbody>{items.map(i=><tr key={i.id}><td><button onClick={()=>open(i)}>{i.name}</button></td><td>{i.quantity} {i.unit}</td><td>{i.category}</td><td>{locations.find(l=>l.id===i.location_id)?.name}</td><td>{invStatus.find(([x])=>x===i.status)?.[1]}</td><td>{i.purchase_price??'—'}</td><td>{actions(i)}</td></tr>)}</tbody></table></div>:<div className="inv-grid">
+   {items.map(i=><ItemCard key={i.id} item={i} open={()=>open(i)} maintenance={()=>maintenance(i)}/>)}
+ </div>}{editor}</Layout>;
 };
 
 const mealTypes:[FoodDiary['meal_type'],string][]=[['breakfast','Завтрак'],['lunch','Обед'],['dinner','Ужин'],['snack','Перекус'],['drink','Напитки']];
