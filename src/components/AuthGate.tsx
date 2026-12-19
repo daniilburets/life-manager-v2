@@ -3,9 +3,11 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 interface AuthGateProps {
   onLocalMode: () => void;
+  recoveryMessage?: string;
+  onRetry: () => void;
 }
 
-export const AuthGate: React.FC<AuthGateProps> = ({ onLocalMode }) => {
+export const AuthGate: React.FC<AuthGateProps> = ({ onLocalMode, recoveryMessage, onRetry }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -13,16 +15,30 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLocalMode }) => {
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
-    if (!supabase) return;
+    if (!supabase || loading) return;
     setLoading(true);
     setError(null);
-    const { error: authErr } = await supabase.auth.signInWithPassword({ email, password });
-    setLoading(false);
-    if (authErr) setError(authErr.message);
+    try {
+      const { error: authErr } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+      if (authErr) {
+        const networkFailure = authErr.name === 'AuthRetryableFetchError' ||
+          /load failed|failed to fetch|network|timeout|abort/i.test(authErr.message) ||
+          authErr.status === 0 || (authErr.status ?? 0) >= 500;
+        setError(networkFailure
+          ? 'Нет соединения с сервером входа. Пароль мог быть правильным. Проверьте VPN или интернет и повторите вход.'
+          : authErr.status === 429
+            ? 'Слишком много запросов на вход. Повторите позднее.'
+            : authErr.message);
+      }
+    } catch {
+      setError('Не удалось связаться с сервером входа. Проверьте интернет или VPN.');
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-surface-muted p-4">
+    <div className="lm-auth-screen min-h-screen flex items-center justify-center bg-surface-muted p-4">
       <div className="card w-full max-w-md space-y-5">
         <div>
           <p className="text-xs uppercase tracking-widest text-ink-muted">LifeOS 2.0 · MVP</p>
@@ -32,12 +48,22 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLocalMode }) => {
           </p>
         </div>
 
-        {isSupabaseConfigured ? (
+        {recoveryMessage ? (
+          <div className="space-y-3">
+            <p role="status" className="text-sm text-ink-muted">{recoveryMessage}</p>
+            <p className="text-xs text-ink-muted">Восстановление повторяется автоматически, пока приложение открыто. Можно открыть локальные данные без облачной синхронизации.</p>
+            <button type="button" className="btn-primary w-full" onClick={onRetry}>Проверить соединение и сессию</button>
+          </div>
+        ) : isSupabaseConfigured ? (
           <form onSubmit={handleLogin} className="space-y-3">
             <div>
               <label className="block text-xs font-medium mb-1">Email владельца</label>
               <input
                 type="email"
+                name="username"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
                 required
                 className="input"
                 value={email}
@@ -49,15 +75,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onLocalMode }) => {
               <label className="block text-xs font-medium mb-1">Пароль</label>
               <input
                 type="password"
+                name="password"
+                autoComplete="current-password"
                 required
                 className="input"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
             </div>
-            {error && <p className="text-xs text-red-700 border border-red-300 bg-red-50 p-2">{error}</p>}
+            {error && <p role="alert" className="text-xs text-red-700 border border-red-300 bg-red-50 p-2">{error}</p>}
             <button type="submit" disabled={loading} className="btn-primary w-full">
-              {loading ? 'Вход...' : 'Войти через Supabase Auth'}
+              {loading ? 'Вход...' : 'Войти'}
             </button>
           </form>
         ) : (
