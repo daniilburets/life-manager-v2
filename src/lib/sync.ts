@@ -4,6 +4,7 @@ import { supabase } from './supabase';
 
 const LAST_SYNC_KEY = 'life_manager_sync_v4';
 let runningSync: Promise<void> | null = null;
+let runningTimeHistoryRefresh = false;
 
 export async function ensureLocalSeedData(): Promise<void> {
   const spheresCount = await db.sphere_of_life.count();
@@ -175,7 +176,7 @@ function shouldApplyRemote(
   return Date.parse(row.updated_at) >= Date.parse(local.updated_at);
 }
 
-export async function pullFromSupabase(): Promise<void> {
+export async function pullFromSupabase(refreshTimeHistory = false): Promise<void> {
   const client = supabase;
   if (!client || !navigator.onLine) return;
   const { data: sessionData } = await client.auth.getSession();
@@ -189,12 +190,17 @@ export async function pullFromSupabase(): Promise<void> {
   const failures: string[] = [];
   const dictionaries = new Map<string, Record<string, any>[]>();
   const pullTable = async (tableName: typeof SYNCABLE_TABLES[number]) => {
-    const key = LAST_SYNC_KEY+':'+uid+':'+tableName;
+    const isTimeHistory = tableName === 'accounting_time';
+    // Version only the time-history cursor. Older clients can have a recent
+    // cursor but only a partial local cache (e.g. today's newly created rows).
+    // The first successful pull after this upgrade therefore backfills history.
+    const key = LAST_SYNC_KEY+':'+uid+':'+tableName+(isTimeHistory?':history-v2':'');
     const dictionary = tableName === 'sphere_of_life' || tableName === 'accounts' || tableName === 'game_metrics';
     // A browser cache reset can remove IndexedDB without clearing localStorage.
     // Never apply an incremental cursor to an empty local table.
     const localCount = await db.table(tableName).count();
-    const last = dictionary || localCount === 0 ? null : localStorage.getItem(key);
+    const last = dictionary || localCount === 0 || (isTimeHistory && refreshTimeHistory)
+      ? null : localStorage.getItem(key);
     const next = new Date().toISOString();
     let cursor = '';
     let failed = false;
@@ -271,12 +277,19 @@ export async function pullFromSupabase(): Promise<void> {
   if(failures.length)throw new Error('Не все таблицы синхронизированы: '+failures.join('; '));
 }
 
-export function fullSync(): Promise<void> {
-  if(!runningSync)runningSync=(async()=>{
+export function fullSync(refreshTimeHistory = false): Promise<void> {
+  if(runningSync){
+    if(!refreshTimeHistory || runningTimeHistoryRefresh)return runningSync;
+    // A manual recovery requested during a normal sync must not silently
+    // join the incremental run. Wait for it, then request a history scan.
+    return runningSync.catch(()=>{}).then(()=>fullSync(true));
+  }
+  runningTimeHistoryRefresh=refreshTimeHistory;
+  runningSync=(async()=>{
     const pushed=await pushSyncQueue();
-    await pullFromSupabase();
+    await pullFromSupabase(refreshTimeHistory);
     if(pushed.errors)throw new Error('Не отправлено записей: '+pushed.errors+'. Они сохранены в очереди.');
-  })().finally(()=>{runningSync=null;});
+  })().finally(()=>{runningSync=null;runningTimeHistoryRefresh=false;});
   return runningSync;
 }
 
