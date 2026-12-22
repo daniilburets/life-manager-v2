@@ -55,7 +55,7 @@ export const App: React.FC = () => {
         retryAuth.current();
         throw new Error('Сессия пока недоступна. Локальные изменения сохранены; синхронизация повторится.');
       }
-      await fullSync();setSyncError('');
+      await fullSync(manual);setSyncError('');
     } catch (error) {
       console.error(error);
       const message=error instanceof Error?error.message:'Ошибка синхронизации';setSyncError(message);if(manual)alert(message);
