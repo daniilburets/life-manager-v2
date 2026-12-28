@@ -6,7 +6,7 @@ import { SalaryModule } from './SalaryModule';
 import { FinanceAnalytics } from './FinanceAnalytics';
 import BudgetModule from './BudgetModule';
 import { SearchSelect } from '../components/SearchSelect';
-import { categoryKey, expenseHistory, money, operationTitle, parseDecimal, receiptLineCents, roundDecimal, transactionEffect } from '../lib/financeOperations';
+import { categoryKey, operationCategories, operationCategoryHistory, operationCategoryKey, money, operationTitle, parseDecimal, receiptLineCents, roundDecimal, transactionEffect } from '../lib/financeOperations';
 import { Layout } from '../components/Layout';
 import { db, upsertLocal, softDeleteLocal } from '../lib/db';
 import type { Account, ExpenseCategory, Receipt, ReceiptItem, Transaction } from '../types/models';
@@ -73,16 +73,15 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
   });
   const totalRub = accounts.filter(a=>!a.is_archived&&a.name.trim().toLocaleLowerCase('ru-RU')!=='кредитка (сбер)').reduce((acc, a) => acc + Number(a.balance) * Number(a.fx_rate_to_rub || 1), 0);
 
-  const categories = useMemo(() => {
-    const map = new Map<string,{key:string; name:string; record?:ExpenseCategory}>();
-    for (const t of transactions) {
-      const name = t.category?.trim();
-      if (t.tx_type === 'expense' && name && !map.has(categoryKey(name))) map.set(categoryKey(name), {key:categoryKey(name), name});
-    }
-    for (const c of savedCategories) map.set(categoryKey(c.name), {key:categoryKey(c.name), name:c.name, record:c});
-    return [...map.values()].sort((a,b)=>a.name.localeCompare(b.name, 'ru'));
-  }, [savedCategories, transactions]);
-  const categoryHistory = useMemo(() => expenseHistory(transactions, journalAccounts), [transactions, journalAccounts]);
+  const categories = useMemo(() => operationCategories(transactions, savedCategories), [savedCategories, transactions]);
+  const categoryHistory = useMemo(() => operationCategoryHistory(transactions, journalAccounts), [transactions, journalAccounts]);
+  const operationTypes = Object.keys(operationTitle) as Transaction['tx_type'][];
+  const categoryRows = categories.flatMap(c => c.types.length
+    ? operationTypes.filter(type => c.types.includes(type)).map(type => ({...c, type: type as Transaction['tx_type'] | null}))
+    : [{...c, type:null}]);
+  for (const type of operationTypes) {
+    if (categoryHistory.totals.has(operationCategoryKey(type))) categoryRows.push({key:'',name:'Без категории',types:[type],type});
+  }
   const accountHistory = accountEdit ? transactions.filter(t => t.from_account_id === accountEdit.id || t.to_account_id === accountEdit.id) : [];
   const accountHasHistory = accountHistory.length > 0 || (accountEdit ? receipts.some(r => r.account_id === accountEdit.id) : false);
 
@@ -227,7 +226,7 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
         if(duplicate)throw Error('Категория с таким названием уже есть.');
         await upsertLocal<ExpenseCategory>('expense_categories',{...(existing||{}),name});
         if(categoryEdit.key&&categoryEdit.name!==name){
-          const matching=await db.transactions.filter(t=>!t.is_deleted&&t.tx_type==='expense'&&categoryKey(t.category)===categoryEdit.key).toArray();
+          const matching=await db.transactions.filter(t=>!t.is_deleted&&categoryKey(t.category)===categoryEdit.key).toArray();
           for(const t of matching) await upsertLocal<Transaction>('transactions',{...t,category:name});
         }
       });
@@ -318,7 +317,7 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
         <button className={view==="analytics"?"btn-primary w-full":"btn-secondary w-full"} onClick={()=>setView("analytics")}>Аналитика</button>
         <button className={view==="salary"?"btn-primary w-full":"btn-secondary w-full"} onClick={()=>setView("salary")}>Расчётные листки</button>
         <button className={view==="budget"?"btn-primary w-full":"btn-secondary w-full"} onClick={()=>setView("budget")}>Бюджет</button>
-        <button className={view==="categories"?"btn-primary w-full":"btn-secondary w-full"} onClick={()=>setView("categories")}>Категории трат</button>
+        <button className={view==="categories"?"btn-primary w-full":"btn-secondary w-full"} onClick={()=>setView("categories")}>Категории операций</button>
       </div>
       <div className="border-t border-border pt-2 space-y-1.5">
         <button className="btn-primary w-full" onClick={() => openTx()}>
@@ -361,29 +360,30 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
       {view === 'categories' && (
         <section className="card space-y-3">
           <div className="flex flex-wrap justify-between items-center gap-2">
-            <h2 className="font-semibold">Категории трат</h2>
+            <h2 className="font-semibold">Категории операций</h2>
             <button type="button" className="btn-primary" onClick={()=>openCategory()}><Plus size={16}/> Добавить категорию</button>
           </div>
-          <p className="text-xs text-ink-muted">Среднее, минимум и максимум рассчитаны по шести месяцам, включая текущий и месяцы без трат. Валютные расходы пересчитаны в рубли по курсам счетов.</p>
+          <p className="text-xs text-ink-muted">Среднее, минимум и максимум рассчитаны за шесть месяцев, включая текущий и месяцы без операций. Суммы разделены по типам операций и пересчитаны в рубли по курсам счетов; переводы и обмен валют показаны по сумме списания.</p>
           {categoryHistory.unavailableRate>0&&<p className="text-xs text-ink-muted">Не включено операций без курса: {categoryHistory.unavailableRate}.</p>}
           <div className="overflow-x-auto">
             <table className="finance-compact-table finance-column-lines w-full text-xs whitespace-nowrap">
               <thead><tr className="border-b border-ink">
-                {['Название','Среднее в месяц','Минимум','Максимум',...categoryHistory.months.map(m=>m.label)].map(h=><th key={h} scope="col" className="px-3 py-2 text-right first:text-left">{h}</th>)}
+                {['Название','Тип','Среднее в месяц','Минимум','Максимум',...categoryHistory.months.map(m=>m.label)].map(h=><th key={h} scope="col" className="px-3 py-2 text-right first:text-left">{h}</th>)}
               </tr></thead>
               <tbody>
-                {[...categories,...(categoryHistory.totals.has('')?[{key:'',name:'Без категории'}]:[])].map(c=>{
-                  const values=categoryHistory.totals.get(c.key)||[0,0,0,0,0,0];
+                {categoryRows.map(c=>{
+                  const values=(c.type ? categoryHistory.totals.get(operationCategoryKey(c.type,c.key)) : undefined)||[0,0,0,0,0,0];
                   const stats=[values.reduce((a,b)=>a+b,0)/values.length,Math.min(...values),Math.max(...values),...values];
-                  return <tr key={c.key} className="border-b border-border">
+                  return <tr key={c.type ? operationCategoryKey(c.type,c.key) : 'unused:'+c.key} className="border-b border-border">
                     <th scope="row" className="px-3 py-2 text-left">{c.key?<button type="button" className="btn-ghost finance-row-action font-semibold" onClick={()=>openCategory(c)}>{c.name}</button>:c.name}</th>
+                    <td className="px-3 py-2 text-left">{c.type ? operationTitle[c.type] : '—'}</td>
                     {stats.map((v,i)=><td key={i} className="px-3 py-2 text-right font-mono">{money(v,2)} ₽</td>)}
                   </tr>;
                 })}
               </tbody>
             </table>
           </div>
-          {!categories.length&&!categoryHistory.totals.has('')&&<p className="text-sm text-ink-muted">Категорий пока нет.</p>}
+          {!categoryRows.length&&<p className="text-sm text-ink-muted">Категорий пока нет.</p>}
         </section>
       )}
 
@@ -466,7 +466,7 @@ export const FinancesModule: React.FC<{ shell: ShellProps }> = ({ shell }) => {
           <form role="dialog" aria-modal="true" aria-labelledby="category-title" onSubmit={saveCategory} className="card w-full max-w-md space-y-3">
             <h2 id="category-title" className="text-lg font-semibold">{categoryEdit.key?'Редактировать категорию':'Новая категория'}</h2>
             <label className="text-xs">Название<input className="input w-full" required maxLength={120} value={categoryName} onChange={e=>setCategoryName(e.target.value)}/></label>
-            {categoryEdit.key&&<p className="text-xs text-ink-muted">Новое название появится и в прошлых расходах этой категории.</p>}
+            {categoryEdit.key&&<p className="text-xs text-ink-muted">Новое название появится во всех прошлых операциях этой категории.</p>}
             {categoryError&&<p role="alert" className="text-red-700">{categoryError}</p>}
             <div className="flex justify-end gap-2">
               <button type="button" disabled={saving} className="btn-secondary" onClick={()=>setCategoryEdit(undefined)}>Отмена</button>

@@ -29,3 +29,42 @@ assert.deepEqual(h.months.map(m => m.key), ['2026-07','2026-08','2026-09','2026-
 assert.deepEqual(h.totals.get('расходники'), [0,420,0,0,0,0]);
 assert.deepEqual(h.totals.get('чек'), [0,0,0,0,0,567]);
 console.log('PASS signed operations, receipt precision, and expense history');
+
+// All operation types can contribute categories, without mixing their totals.
+const { operationCategories, operationCategoryHistory, operationCategoryKey } = await import('../src/lib/financeOperations.ts');
+const now = new Date('2026-12-08T12:00:00Z');
+const operations = [...expenses,
+  { tx_type:'income', occurred_at:'2026-12-08T12:00:00Z', amount:12, currency:'USD', to_account_id:'b', category:'Зарплата' },
+  { tx_type:'income', occurred_at:'2026-12-08T12:00:00Z', amount:10, currency:'RUB', category:'ЧЕК' },
+  { tx_type:'income', occurred_at:'2025-01-08T12:00:00Z', amount:7, currency:'RUB', category:'Старый доход' },
+  { tx_type:'transfer', occurred_at:'2026-12-08T12:00:00Z', amount:20, currency:'RUB', category:'Переводы' },
+  { tx_type:'currency_exchange', occurred_at:'2026-12-08T12:00:00Z', amount:200, target_amount:2, currency:'RUB', category:'Обмен' },
+  { tx_type:'adjustment', occurred_at:'2026-12-08T12:00:00Z', amount:-5, currency:'RUB', category:'Коррекция' },
+  { tx_type:'income', occurred_at:'2026-12-08T12:00:00Z', amount:999, currency:'RUB', category:'Удалённая', is_deleted:true },
+  { tx_type:'income', occurred_at:'2026-12-08T12:00:00Z', amount:13, currency:'RUB', category:null },
+];
+const registry = [{id:'saved',name:'Расходники'}, {id:'unused',name:'Новая категория'}, {name:'Удалённая из справочника',is_deleted:true}];
+const categoryList = operationCategories(operations, registry);
+const byKey = new Map(categoryList.map(c => [c.key,c]));
+assert.equal(byKey.get('зарплата').name, 'Зарплата');
+assert.deepEqual(byKey.get('чек').types.sort(), ['adjustment','expense','income']);
+assert.equal(byKey.get('расходники').record.id,'saved');
+assert.ok(byKey.has('старый доход'));
+assert.deepEqual(byKey.get('новая категория').types, []);
+assert.ok(!byKey.has('удалённая') && !byKey.has('удалённая из справочника') && !byKey.has(''));
+const all = operationCategoryHistory(operations, [
+  {id:'a',currency:'USD',fx_rate_to_rub:100},
+  {id:'b',currency:'USD',fx_rate_to_rub:90},
+], now);
+const monthly = (type, name) => all.totals.get(operationCategoryKey(type,name))?.at(-1);
+assert.equal(monthly('income','Зарплата'),1080); // destination account rate
+assert.equal(monthly('expense','чек'),567);
+assert.equal(monthly('income','чек'),10);
+assert.equal(monthly('adjustment','чек'),99);
+assert.equal(monthly('transfer','переводы'),20);
+assert.equal(monthly('currency_exchange','обмен'),200); // source side only
+assert.equal(monthly('adjustment','коррекция'),-5);
+assert.equal(monthly('income',null),13);
+assert.equal(monthly('income','старый доход'),undefined);
+assert.equal(monthly('income','удалённая'),undefined);
+console.log('PASS all operation categories, separate type totals and income FX conversion');
