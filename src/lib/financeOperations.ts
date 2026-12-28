@@ -1,4 +1,4 @@
-import type { Account, Transaction } from '../types/models';
+import type { Account, ExpenseCategory, Transaction } from '../types/models';
 
 export const operationTitle: Record<Transaction['tx_type'], string> = {
   expense: 'Расход',
@@ -52,7 +52,35 @@ export function transactionEffect(
   return delta;
 }
 
-export function expenseHistory(transactions: Transaction[], accounts: Account[], now = new Date()) {
+export interface OperationCategory {
+  key: string;
+  name: string;
+  record?: ExpenseCategory;
+  types: Transaction['tx_type'][];
+}
+
+// The persisted registry predates operation categories; it is shared by all types.
+export function operationCategories(transactions: Transaction[], saved: ExpenseCategory[]): OperationCategory[] {
+  const map = new Map<string, OperationCategory>();
+  for (const t of transactions) {
+    const key = categoryKey(t.category);
+    if (t.is_deleted || !key) continue;
+    const entry = map.get(key) ?? {key, name: t.category!.trim(), types: []};
+    if (!entry.types.includes(t.tx_type)) entry.types.push(t.tx_type);
+    map.set(key, entry);
+  }
+  for (const record of saved) {
+    const key = categoryKey(record.name);
+    if (record.is_deleted || !key) continue;
+    map.set(key, {key, name: record.name, record, types: map.get(key)?.types ?? []});
+  }
+  return [...map.values()].sort((a,b) => a.name.localeCompare(b.name, 'ru'));
+}
+
+export const operationCategoryKey = (type: Transaction['tx_type'], name?: string | null) =>
+  type + ':' + categoryKey(name);
+
+export function operationCategoryHistory(transactions: Transaction[], accounts: Account[], now = new Date()) {
   const months = Array.from({length: 6}, (_, i) => {
     const d = new Date(now.getFullYear(), now.getMonth() - 5 + i, 1);
     return {
@@ -69,17 +97,24 @@ export function expenseHistory(transactions: Transaction[], accounts: Account[],
   const totals = new Map<string, number[]>();
   let unavailableRate = 0;
   for (const t of transactions) {
-    if (t.is_deleted || t.tx_type !== 'expense') continue;
+    if (t.is_deleted) continue;
     const d = new Date(t.occurred_at);
     const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
     const i = months.findIndex(m => m.key === key);
     if (i < 0) continue;
-    const rate = t.currency === 'RUB' ? 1 : rates.get(t.from_account_id || '') || conversions.get(t.currency);
+    const rate = t.currency === 'RUB' ? 1 : rates.get((t.tx_type === 'income' ? t.to_account_id : t.from_account_id) || '') || conversions.get(t.currency);
     if (!rate || rate <= 0) { unavailableRate++; continue; }
-    const name = categoryKey(t.category);
+    const name = operationCategoryKey(t.tx_type, t.category);
     const row = totals.get(name) ?? [0, 0, 0, 0, 0, 0];
     row[i] += Number(t.amount) * rate;
     totals.set(name, row);
   }
   return {months, totals, unavailableRate};
+}
+
+
+// Retain the expense-only helper for callers that need expense statistics.
+export function expenseHistory(transactions: Transaction[], accounts: Account[], now = new Date()) {
+  const history = operationCategoryHistory(transactions.filter(t => t.tx_type === 'expense'), accounts, now);
+  return {...history, totals: new Map([...history.totals].map(([key, values]) => [key.slice('expense:'.length), values]))};
 }
